@@ -4,10 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#1D4ED8">
-<meta name="theme-color" content="#F2F5F9" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#0A1220" media="(prefers-color-scheme: dark)">
-<meta name="description" content="A-LEVEL ECHO — 워드마스터 5회 음독 카운트 & 인앱 확인 콜">
+<meta name="theme-color" content="#C8102E">
+<meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0E1013" media="(prefers-color-scheme: dark)">
+<meta name="description" content="A-LEVEL ECHO — 에이레벨학원 워드마스터 5회 음독 카운트 & 확인 콜">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -18,46 +18,34 @@
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="stylesheet" href="css/style.css">
 </head>
-<body>
+<body class="in-setup">
 <a class="skip" href="#main">본문으로 건너뛰기</a>
 
+<!-- ══════════════ 상단 헤더 (공식 로고) ══════════════ -->
 <header class="topbar">
   <div class="topbar-in">
     <div class="brand">
-      <img src="assets/echo-logo.svg" alt="" width="40" height="40">
+      <span class="brand-mark"><img src="assets/alevel-logo-red.png" alt="에이레벨학원" width="46" height="46"></span>
       <div class="brand-t">
         <h1>A-LEVEL <span>ECHO</span></h1>
-        <p>에이레벨 에코 · 워드마스터 음독</p>
+        <p>에이레벨학원 워드마스터 음독</p>
       </div>
     </div>
-    <button type="button" class="pill-btn" id="btnTeacher" aria-haspopup="dialog" aria-controls="teacherSheet">
-      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Zm8.4-2.1.1-1.4-.1-1.4 2-1.5-1.9-3.3-2.4.9a8.6 8.6 0 0 0-2.4-1.4L15.3 3h-3.8l-.4 2.3c-.9.3-1.7.8-2.4 1.4l-2.4-.9L4.4 9.1l2 1.5L6.3 12l.1 1.4-2 1.5 1.9 3.3 2.4-.9c.7.6 1.5 1.1 2.4 1.4l.4 2.3h3.8l.4-2.3c.9-.3 1.7-.8 2.4-1.4l2.4.9 1.9-3.3-2-1.5Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>
-      선생님
-    </button>
   </div>
 </header>
 
 <main id="main" class="wrap">
 
-  <!-- 단계 표시 -->
-  <ol class="steps steps-4" id="steps" aria-label="진행 단계">
-    <li data-step="1" class="on"><b>1</b><span>설정</span></li>
-    <li data-step="2"><b>2</b><span>음독</span></li>
-    <li data-step="3"><b>3</b><span>완료</span></li>
-    <li data-step="4"><b>4</b><span>확인 콜</span></li>
-  </ol>
-
-  <!-- ══════════════ ① 설정 ══════════════ -->
+  <!-- ══════════════ ① 설정 (초심플) ══════════════ -->
   <section id="screen-setup" class="screen" aria-labelledby="setupHead">
     <div class="hero">
-      <p class="kicker">WORDS × 5 REPS</p>
-      <h2 id="setupHead">오늘 읽을 단어를 고르세요</h2>
-      <p class="lead">단어를 영어로 소리 내어 읽으면 <strong>5회 통과</strong>까지 세어 드려요. 다 읽으면 걸린 시간이 기록됩니다.</p>
+      <p class="kicker">WORDMASTER · 5 REPS</p>
+      <h2 id="setupHead">오늘 읽을 단어</h2>
     </div>
 
     <div class="autofill-badge" id="autofillBadge" hidden>
       <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="m5 12.5 4.2 4.2L19 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      <span id="autofillText">학생배정에서 불러왔어요</span>
+      <span id="autofillText">링크에서 자동으로 채웠어요</span>
     </div>
 
     <div class="resume-badge" id="callResumeBadge" hidden>
@@ -68,94 +56,48 @@
       <button type="button" class="mini-btn" id="btnCallResume">확인 콜 화면 열기</button>
     </div>
 
-    <div class="card">
+    <div class="card setup-card">
+      <!-- 선생님 링크·학생배정으로 채워지는 값 (화면에 보이지 않음) -->
+      <input type="hidden" id="schoolInput">
+      <input type="hidden" id="gradeInput">
+      <input type="hidden" id="teacherInput">
+
       <div class="field">
-        <label for="nameInput">학생 이름</label>
+        <label for="nameInput">이름</label>
         <input id="nameInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="예: 홍길동" maxlength="20">
       </div>
-      <details class="more" id="studentMore">
-        <summary>학교 · 학년 · 담당 선생님 (선택)</summary>
-        <div class="grid3">
-          <div class="field"><label for="schoolInput">학교</label><input id="schoolInput" type="text" autocomplete="off" placeholder="예: 첨단고" maxlength="20"></div>
-          <div class="field"><label for="gradeInput">학년</label><input id="gradeInput" type="text" autocomplete="off" placeholder="예: 고2" maxlength="10"></div>
-          <div class="field"><label for="teacherInput">담당 선생님</label><input id="teacherInput" type="text" autocomplete="off" placeholder="예: Joseph" maxlength="16"></div>
-        </div>
-      </details>
-    </div>
 
-    <div class="card">
       <div class="field">
         <label for="bookSelect">단어장</label>
         <select id="bookSelect" aria-describedby="bookHint"></select>
-        <p class="hint" id="bookHint">교재를 고르면 해당 단어만 불러와요.</p>
+        <p class="hint" id="bookHint"></p>
       </div>
 
-      <div class="range-row">
-        <div class="field">
-          <label for="startDaySelect">시작 DAY</label>
-          <select id="startDaySelect"></select>
-        </div>
-        <div class="field">
-          <span class="label" id="daysLabel">하루에 읽을 DAY 수</span>
-          <div class="seg" role="group" aria-labelledby="daysLabel" id="daysSeg">
-            <button type="button" data-days="5">5일</button>
-            <button type="button" data-days="10" class="on">10일</button>
+      <div class="field">
+        <span class="label" id="rangeLabel">범위</span>
+        <div class="range-row">
+          <select id="startDaySelect" aria-label="시작 DAY"></select>
+          <div class="seg" role="group" aria-labelledby="rangeLabel" id="daysSeg">
+            <button type="button" data-days="5">5 DAY</button>
+            <button type="button" data-days="10" class="on">10 DAY</button>
           </div>
         </div>
-      </div>
-
-      <div class="range-summary" id="rangeSummary" aria-live="polite">
-        <div class="rs-main"><span id="rsRange">DAY 1~10</span><span class="dot">·</span><span id="rsCount">250단어</span></div>
-        <div class="rs-sub" id="rsSub"></div>
-      </div>
-
-      <button type="button" class="mini-btn" id="btnDemo" aria-pressed="false">
-        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z" fill="currentColor"/></svg>
-        <span id="btnDemoLabel">시범 3단어 모드</span> <span class="mini-sub" id="btnDemoSub">빠른 테스트용</span>
-      </button>
-    </div>
-
-    <details class="card more-card" id="optionMore">
-      <summary>
-        <span>세부 설정</span>
-        <span class="summary-note" id="optionSummaryNote">기본 판정 · 뜻 보임 · 음성 인식</span>
-      </summary>
-      <div class="opt-list">
-        <div class="opt-row">
-          <div><strong>판정 모드</strong><small>기본은 복수·시제 변화와 동음이의어를 허용해요.</small></div>
-          <div class="seg seg-sm" role="group" aria-label="판정 모드" id="judgmentSeg">
-            <button type="button" data-judgment="basic" class="on">기본</button>
-            <button type="button" data-judgment="strict">엄격</button>
-          </div>
+        <div class="range-summary" id="rangeSummary" aria-live="polite">
+          <span id="rsRange">DAY 1~10</span><span class="dot">·</span><span id="rsCount">250단어</span>
         </div>
-        <label class="opt-row switch-row">
-          <div><strong>뜻 가리기</strong><small>뜻을 가리고 영어 단어만 봅니다.</small></div>
-          <input type="checkbox" class="switch" id="optHideMeaning">
-        </label>
-        <label class="opt-row switch-row">
-          <div><strong>수동 테스트 모드</strong><small>마이크 대신 '통과/오답' 버튼으로 흐름을 확인합니다.</small></div>
-          <input type="checkbox" class="switch" id="optManual">
-        </label>
-        <label class="opt-row switch-row">
-          <div><strong>효과음</strong><small>통과할 때 짧은 딩동 소리.</small></div>
-          <input type="checkbox" class="switch" id="optSound" checked>
-        </label>
-        <label class="opt-row switch-row">
-          <div><strong>진동</strong><small>통과할 때 짧게 진동(지원 기기만).</small></div>
-          <input type="checkbox" class="switch" id="optVibrate" checked>
-        </label>
+        <div class="rs-sub" id="rsSub" hidden></div>
       </div>
-    </details>
 
-    <div class="start-row">
-      <button type="button" class="primary-btn" id="btnStart">
-        <span>음독 시작하기</span>
-        <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 12h13m0 0-5.5-5.5M18 12l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      </button>
-      <p class="mic-note">
-        <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 9a7 7 0 0 0 14 0M12 19v2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-        <span>시작할 때 마이크 권한을 물어봐요. <strong>허용</strong>을 눌러 주세요. (iPhone은 <strong>Safari</strong>로 열어 주세요)</span>
-      </p>
+      <div class="start-row">
+        <button type="button" class="primary-btn" id="btnStart">
+          <span>시작하기</span>
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M5 12h13m0 0-5.5-5.5M18 12l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <p class="mic-note">
+          <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 9a7 7 0 0 0 14 0M12 19v2.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+          <span>시작할 때 마이크 권한은 <strong>허용</strong>을 눌러 주세요. (iPhone은 <strong>Safari</strong>)</span>
+        </p>
+      </div>
     </div>
   </section>
 
@@ -163,42 +105,27 @@
   <section id="screen-read" class="screen" aria-labelledby="readHead" hidden>
     <h2 id="readHead" class="sr-only">음독 진행</h2>
 
-    <div class="read-bar">
+    <div class="read-top">
       <button type="button" class="text-btn" id="btnBackSetup">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        범위 바꾸기
+        나가기
       </button>
-      <div class="day-chip" id="dayChip">DAY 11</div>
-      <button type="button" class="text-btn icon-btn" id="btnReadTeacher" aria-label="선생님 설정">⚙</button>
-    </div>
-
-    <div class="progress-wrap">
-      <div class="progress"><i id="progressBar"></i></div>
-      <div class="progress-meta">
-        <span id="wordProgress">1 / 250 단어</span>
-        <span class="timer" id="timer" aria-label="경과 시간">00:00</span>
+      <div class="read-prog">
+        <div class="progress-meta">
+          <span class="prog-k">진행</span>
+          <b class="prog-v" id="wordProgress">1 / 250</b>
+        </div>
+        <div class="progress"><i id="progressBar"></i></div>
       </div>
+      <div class="timer" id="timer" aria-label="경과 시간">00:00</div>
     </div>
 
     <article class="word-card" id="wordCard" aria-live="polite">
       <div class="word-top">
-        <span class="word-meta" id="wordMeta">DAY 11 · 1번째 단어</span>
-        <button type="button" class="ghost-btn" id="btnEye" aria-pressed="false">
-          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Zm9.5 2.7a2.7 2.7 0 1 0 0-5.4 2.7 2.7 0 0 0 0 5.4Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path class="eye-slash" d="M4 4l16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
-          <span id="btnEyeText">뜻 가리기</span>
-        </button>
+        <span class="word-meta" id="wordMeta">DAY 1 · 1번째 단어</span>
       </div>
 
       <div class="word" id="wordText">word</div>
-
-      <div class="word-tools">
-        <button type="button" class="listen-btn" id="btnListen">
-          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9.5v5h3.5l5 4.5V5L7.5 9.5H4Zm12-.6a4.5 4.5 0 0 1 0 6.2m2.5-9a8 8 0 0 1 0 11.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          발음 듣기
-        </button>
-        <span class="speaking-indicator" id="speakingIndicator" hidden>원어민 발음 재생 중…</span>
-      </div>
-
       <div class="meaning" id="meaningText">뜻</div>
 
       <div class="stamps" id="stamps" role="img" aria-label="5회 통과 스탬프">
@@ -208,8 +135,25 @@
         <div class="stamp" data-i="4"><span>4</span></div>
         <div class="stamp" data-i="5"><span>5</span></div>
       </div>
-      <div class="stamp-caption"><span id="stampCaption">0 / 5 회 통과</span>
+      <div class="stamp-caption">
+        <span id="stampCaption">0 / 5 회 통과</span>
         <span class="wrong-cap" id="wrongCaption" aria-live="polite">오발음 0 / 3</span>
+      </div>
+
+      <div class="mic-row" id="micRow">
+        <button type="button" class="big-mic" id="btnBigMic" aria-label="마이크 켜기·끄기" aria-pressed="false">
+          <svg viewBox="0 0 24 24" width="42" height="42" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Zm-7 9a7 7 0 0 0 14 0M12 19v2.5M8.5 21.5h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <span class="big-mic-label" id="bigMicLabel">마이크 준비 중…</span>
+      </div>
+
+      <div class="word-tools">
+        <button type="button" class="listen-btn" id="btnListen">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9.5v5h3.5l5 4.5V5L7.5 9.5H4Zm12-.6a4.5 4.5 0 0 1 0 6.2m2.5-9a8 8 0 0 1 0 11.8" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          발음 듣기
+        </button>
+        <span class="speaking-indicator" id="speakingIndicator" hidden>원어민 발음 재생 중…</span>
+        <button type="button" class="small-link" id="btnNextWord">다음 단어 →</button>
       </div>
     </article>
 
@@ -248,8 +192,9 @@
   <!-- ══════════════ ③ 완료 ══════════════ -->
   <section id="screen-done" class="screen" aria-labelledby="doneHead" hidden>
     <div class="done-hero">
+      <span class="brand-mark sm done-brand"><img src="assets/alevel-logo-red.png" alt="에이레벨학원" width="36" height="36"></span>
       <div class="done-crest" aria-hidden="true">
-        <svg viewBox="0 0 48 48" width="34" height="34"><path d="m11 25 9 9 17-19" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg viewBox="0 0 48 48" width="32" height="32"><path d="m11 25 9 9 17-19" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
       <p class="kicker">SESSION COMPLETE</p>
       <h2 id="doneHead">오늘 음독 완료!</h2>
@@ -257,9 +202,9 @@
     </div>
 
     <div class="result-card">
-      <div class="result-line" id="resultLine">12/23 DAY 11~20 35:21</div>
+      <div class="result-line" id="resultLine">12/24 DAY 1~5 04:12</div>
       <button type="button" class="copy-btn" id="btnCopyResult">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6.2A2.2 2.2 0 0 0 13.8 4H6.2A2.2 2.2 0 0 0 4 6.2v7.6A2.2 2.2 0 0 0 6.2 16H8" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 8V6.2A2.2 2.2 0 0 0 13.8 4H6.2A2.2 2.2 0 0 0 4 6.2v7.6A2.2 2.2 0 0 0 6.2 16H8" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
         <span>복사</span>
       </button>
     </div>
@@ -271,37 +216,28 @@
       <div class="stat"><b id="statAvg">8.5초</b><span>단어당 평균</span></div>
     </div>
 
-    <div class="card save-card" id="saveCard">
+    <div class="save-card" id="saveCard" hidden>
       <div class="save-row">
         <span class="save-ico" id="saveIco">•</span>
         <div>
           <strong id="saveTitle">기기에 저장했어요</strong>
-          <p id="saveDesc">시트 연동 전이라 이 기기에만 기록됩니다.</p>
+          <p id="saveDesc">이 기기에만 기록됩니다.</p>
         </div>
       </div>
-      <button type="button" class="mini-btn" id="btnResend" hidden>구글시트로 다시 전송</button>
+      <button type="button" class="mini-btn" id="btnResend" hidden>다시 전송</button>
     </div>
 
-    <div class="card call-card" id="doneCallCard">
-      <div class="card-head">
-        <span class="tag">인앱 확인 콜</span>
-        <h3>완독하면 바로 확인 콜!</h3>
-      </div>
-      <p class="call-rule"><strong>2분</strong> · <strong>랜덤 5개 통과</strong> · <strong>실패 시 2분 간격 최대 5회</strong></p>
-      <p class="hint">전화번호 없이 앱 안에서 바로 진행해요. 뜻을 듣고 영어 단어를 말하면 돼요.</p>
-      <button type="button" class="primary-btn call-start-btn" id="btnStartCall">
-        📞 인앱 확인 콜 시작하기 (2분 · 5개)
-      </button>
+    <div class="call-card" id="doneCallCard">
+      <p class="call-rule"><strong>2분</strong> · <strong>랜덤 5개 통과</strong> · 실패 시 2분 후 재도전 (최대 5회)</p>
+      <button type="button" class="primary-btn call-start-btn" id="btnStartCall">📞 확인 콜 시작하기 (2분 · 5개)</button>
       <p class="call-status" id="callStatusLine" hidden></p>
-      <button type="button" class="secondary-btn" id="btnPreview5">
-        <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path d="M19 15.5v5m-2.5-2.5h5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        랜덤 5단어 미리보기
-      </button>
+      <button type="button" class="small-link" id="btnPreview5">랜덤 5단어 미리보기</button>
     </div>
 
     <div class="done-actions">
-      <button type="button" class="primary-btn ghost-primary" id="btnAgain">다시 하기</button>
-      <button type="button" class="secondary-btn" id="btnNewStudent">다른 학생</button>
+      <button type="button" class="small-link" id="btnAgain">다시 하기</button>
+      <span class="foot-dot">·</span>
+      <button type="button" class="small-link" id="btnNewStudent">다른 학생</button>
     </div>
   </section>
 
@@ -309,7 +245,7 @@
   <section id="screen-call" class="screen call-screen" aria-labelledby="callHeading" hidden>
     <header class="call-top">
       <div class="call-brand">
-        <span class="call-live-dot" id="callLiveDot" aria-hidden="true"></span>
+        <span class="brand-mark sm"><img src="assets/alevel-logo-red.png" alt="에이레벨학원" width="32" height="32"></span>
         <div class="call-brand-t">
           <h2 id="callHeading">A-LEVEL ECHO 확인 콜</h2>
           <p class="call-sub" id="callSubLine">뜻을 듣고 영어로 말해요</p>
@@ -324,7 +260,6 @@
     <div class="call-timer-box" id="callTimerWrap">
       <div class="call-timer" id="callTimer" role="timer" aria-label="확인 콜 남은 시간">02:00</div>
       <div class="call-timer-bar"><i id="callTimerBar"></i></div>
-      <p class="call-timer-label">남은 시간</p>
     </div>
 
     <!-- 진행 화면 -->
@@ -343,7 +278,7 @@
 
       <article class="word-card call-question" id="callQuestion" aria-live="polite">
         <div class="word-top">
-          <span class="word-meta" id="callQMeta">DAY 11 · 뜻을 듣고 영어 단어를 말하세요</span>
+          <span class="word-meta" id="callQMeta">DAY 1 · 뜻을 듣고 영어 단어를 말하세요</span>
           <span class="call-q-state" id="callQState">문제를 들려주는 중…</span>
         </div>
         <p class="call-meaning" id="callMeaning">뜻</p>
@@ -378,7 +313,7 @@
       </div>
 
       <div class="call-actions">
-        <button type="button" class="secondary-btn call-skip-btn" id="btnCallSkip">건너뛰기(다음)</button>
+        <button type="button" class="secondary-btn call-skip-btn" id="btnCallSkip">건너뛰기</button>
       </div>
 
       <div class="manual-panel call-manual" id="callManualPanel" hidden>
@@ -394,15 +329,15 @@
     <!-- 통과 카드 -->
     <div class="call-result-card ok" id="callPassCard" hidden>
       <div class="done-crest" aria-hidden="true">
-        <svg viewBox="0 0 48 48" width="34" height="34"><path d="m11 25 9 9 17-19" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <svg viewBox="0 0 48 48" width="32" height="32"><path d="m11 25 9 9 17-19" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
       <p class="kicker">CHECK CALL PASSED</p>
       <h3>통과!</h3>
-      <p class="call-result-lead" id="callPassLead">맞춘 개수: 5 / 5</p>
+      <p class="call-result-lead" id="callPassLead">확인 콜 1회차 통과 · 맞춘 개수: 5 / 5</p>
       <div class="call-result-stats">
         <div><b id="callPassScore">5 / 5</b><span>맞춘 개수</span></div>
         <div><b id="callPassTime">01:12</b><span>걸린 시간</span></div>
-        <div><b id="callPassTries">6회</b><span>시도 횟수</span></div>
+        <div><b id="callPassTries">5회</b><span>답한 횟수</span></div>
       </div>
     </div>
 
@@ -427,13 +362,13 @@
       <p class="call-result-lead" id="callFailLead">5회차 확인 콜에서 시간 안에 통과하지 못했어요.</p>
       <div class="call-result-stats">
         <div><b id="callFailScore">0 / 5</b><span>맞춘 개수</span></div>
-        <div><b id="callFailAttempt">5회차</b><span>도전 횟수</span></div>
-        <div><b id="callFailTries">1회</b><span>시도 횟수</span></div>
+        <div><b id="callFailAttempt">5회차</b><span>확인 콜 회차</span></div>
+        <div><b id="callFailTries">1회</b><span>답한 횟수</span></div>
       </div>
       <p class="call-fail-note">선생님에게 확인받아 주세요. 다음 시간에 다시 도전할 수 있어요.</p>
     </div>
 
-    <div class="card save-card call-save-card" id="callSaveCard" hidden>
+    <div class="save-card call-save-card" id="callSaveCard" hidden>
       <div class="save-row">
         <span class="save-ico" id="callSaveIco">•</span>
         <div>
@@ -441,7 +376,7 @@
           <p id="callSaveDesc"></p>
         </div>
       </div>
-      <button type="button" class="mini-btn" id="btnCallResend" hidden>구글시트로 다시 전송</button>
+      <button type="button" class="mini-btn" id="btnCallResend" hidden>다시 전송</button>
     </div>
 
     <div class="call-footer" id="callFooter" hidden>
@@ -449,15 +384,19 @@
     </div>
   </section>
 
-  <p class="foot">A-LEVEL ECHO · 에이레벨학원 워드마스터 음독 시스템</p>
+  <footer class="foot">
+    <button type="button" class="teacher-link" id="btnTeacher" aria-haspopup="dialog" aria-controls="teacherSheet">교사용 설정</button>
+    <span class="foot-dot">·</span>
+    <span>A-LEVEL ECHO</span>
+  </footer>
 </main>
 
-<!-- ══════════════ 선생님 패널 ══════════════ -->
+<!-- ══════════════ 교사용 설정 (접혀 있는 모달) ══════════════ -->
 <div class="overlay" id="teacherOverlay" hidden>
   <section class="sheet" id="teacherSheet" role="dialog" aria-modal="true" aria-labelledby="teacherTitle">
     <div class="sheet-grip" aria-hidden="true"></div>
     <div class="sheet-head">
-      <h2 id="teacherTitle">선생님 설정</h2>
+      <h2 id="teacherTitle">교사용 설정</h2>
       <button type="button" class="close-btn" id="btnCloseTeacher" aria-label="닫기">✕</button>
     </div>
     <div class="sheet-body">
@@ -483,22 +422,37 @@
       </div>
 
       <div class="t-block">
-        <h3>판정 · 음성</h3>
+        <h3>시범 모드 · 판정 · 음성</h3>
         <div class="opt-list">
           <div class="opt-row">
+            <div><strong>시범 모드</strong><small>빠른 테스트용 3단어</small></div>
+            <button type="button" class="mini-btn" id="btnDemo" aria-pressed="false">
+              <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M8 5v14l11-7L8 5Z" fill="currentColor"/></svg>
+              <span id="btnDemoLabel">시범 3단어 모드</span> <span class="mini-sub" id="btnDemoSub">빠른 테스트용</span>
+            </button>
+          </div>
+          <div class="opt-row">
             <div><strong>판정 모드</strong><small>기본: 복수/시제/동음 허용 · 엄격: 정확히 일치</small></div>
-            <div class="seg seg-sm" role="group" aria-label="판정 모드 (선생님)" id="judgmentSeg2">
+            <div class="seg seg-sm" role="group" aria-label="판정 모드" id="judgmentSeg">
               <button type="button" data-judgment="basic" class="on">기본</button>
               <button type="button" data-judgment="strict">엄격</button>
             </div>
           </div>
           <label class="opt-row switch-row">
             <div><strong>뜻 가리기</strong><small>영어 단어만 보이게</small></div>
-            <input type="checkbox" class="switch" id="optHideMeaning2">
+            <input type="checkbox" class="switch" id="optHideMeaning">
           </label>
           <label class="opt-row switch-row">
             <div><strong>수동 테스트 모드</strong><small>마이크 대신 통과/오답 버튼</small></div>
-            <input type="checkbox" class="switch" id="optManual2">
+            <input type="checkbox" class="switch" id="optManual">
+          </label>
+          <label class="opt-row switch-row">
+            <div><strong>효과음</strong><small>통과할 때 짧은 소리</small></div>
+            <input type="checkbox" class="switch" id="optSound" checked>
+          </label>
+          <label class="opt-row switch-row">
+            <div><strong>진동</strong><small>통과할 때 짧게 진동</small></div>
+            <input type="checkbox" class="switch" id="optVibrate" checked>
           </label>
           <div class="opt-row">
             <div><strong>원어민 발음 속도</strong><small><span id="ttsRateLabel">0.85</span>배속</small></div>

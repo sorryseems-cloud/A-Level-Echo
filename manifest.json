@@ -1,15 +1,15 @@
 {
   "name": "A-LEVEL ECHO",
   "short_name": "ECHO",
-  "description": "에이레벨학원 워드마스터 5회 음독 카운트 & 인앱 확인 콜",
+  "description": "에이레벨학원 워드마스터 5회 음독 카운트 & 확인 콜",
   "lang": "ko",
   "dir": "ltr",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "theme_color": "#1D4ED8",
-  "background_color": "#F8FAFC",
+  "theme_color": "#C8102E",
+  "background_color": "#FFFFFF",
   "icons": [
     {
       "src": "assets/echo-logo.svg",

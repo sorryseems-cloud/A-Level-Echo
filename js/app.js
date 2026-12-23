@@ -191,10 +191,9 @@
     var b = state.book;
     var el = $('#bookHint');
     if (!b || !el) return;
-    var perDay = Array.isArray(b.wordsPerDay) ? (b.wordsPerDay[0] + '~' + b.wordsPerDay[b.wordsPerDay.length - 1]) : String(b.wordsPerDay);
     el.classList.remove('err');
-    el.textContent = b.dayCount + ' DAY · ' + b.wordCount.toLocaleString() + '단어 · DAY당 ' + perDay + '단어 · ' +
-      (b.hasMeaning ? '뜻 있음' : '뜻 없음(단어만 모드)');
+    el.textContent = b.dayCount + ' DAY · ' + b.wordCount.toLocaleString() + '단어' +
+      (b.hasMeaning ? '' : ' · 뜻 없음(단어만)');
   }
 
   function populateStartDay() {
@@ -234,14 +233,15 @@
     return state.books.find(function (b) { return b.id === id; }) || null;
   }
 
-  /* 범위 요약 갱신 (교재 데이터를 불러와 단어 수까지 정확히) */
+  /* 범위 요약 갱신 — 한 줄로 간단히 (DAY 1~5 · 250단어) */
   var summaryToken = 0;
   function refreshRangeSummary() {
     var book = state.book || currentBook();
     if (!book) return;
     var token = ++summaryToken;
     var rsRange = $('#rsRange'), rsCount = $('#rsCount'), rsSub = $('#rsSub');
-    rsRange.textContent = '…'; rsCount.textContent = '불러오는 중'; rsSub.textContent = '';
+    rsRange.textContent = '…'; rsCount.textContent = '불러오는 중';
+    if (rsSub) { rsSub.hidden = true; rsSub.textContent = ''; }
     getBookData(book.id).then(function (data) {
       if (token !== summaryToken) return;
       var s = E.clampInt(state.startDay, 1, book.dayCount);
@@ -251,28 +251,12 @@
       state.sessionPreview = session;
       rsRange.textContent = session.rangeLabel;
       rsCount.textContent = session.words.length.toLocaleString() + '단어';
-      var parts = [];
-      if (session.demo) {
-        parts.push('빠른 테스트: DAY ' + s + ' 첫 ' + session.words.length + '단어만 읽어요');
-      } else {
-        var requestedEnd = s + state.dayCount - 1;
-        if (requestedEnd > book.dayCount) {
-          parts.push('DAY ' + requestEndClamp(book, requestedEnd) + '까지만 있어서 ' + (session.endDay - s + 1) + '일(' + session.words.length.toLocaleString() + '단어)로 맞췄어요');
-        }
-        parts.push('하루 ' + state.dayCount + '일 · ' + (session.endDay - s + 1) + '일치');
-      }
-      if (session.words.length) {
-        var first = session.words[0];
-        parts.push('첫 단어: ' + first.word + (first.meaning ? ' — ' + first.meaning : ''));
-      }
-      if (book.hasMeaning === false) parts.push('이 판본은 뜻이 없어 단어만 보여요');
-      rsSub.textContent = parts.join(' · ');
     }).catch(function (err) {
       if (token !== summaryToken) return;
-      rsRange.textContent = '불러오기 실패'; rsCount.textContent = ''; rsSub.textContent = errorMessage(err);
+      rsRange.textContent = '불러오기 실패'; rsCount.textContent = '';
+      if (rsSub) { rsSub.hidden = false; rsSub.textContent = errorMessage(err); }
     });
   }
-  function requestEndClamp(book, requestedEnd) { return Math.min(book.dayCount, requestedEnd); }
 
   function errorMessage(err) {
     var base = (err && err.message) ? err.message : String(err);
@@ -301,7 +285,8 @@
     $('#screen-done').hidden = name !== 'done';
     $('#screen-call').hidden = name !== 'call';
     setStep(name === 'setup' ? 1 : name === 'read' ? 2 : name === 'done' ? 3 : 4);
-    if (name !== 'call') document.body.classList.remove('in-call');
+    document.body.classList.remove('in-setup', 'in-read', 'in-done', 'in-call');
+    document.body.classList.add('in-' + name);
     window.scrollTo(0, 0);
   }
 
@@ -309,36 +294,29 @@
      설정 화면
      ============================================================ */
   function syncOptionUI() {
-    $$('#judgmentSeg button, #judgmentSeg2 button').forEach(function (b) {
+    $$('#judgmentSeg button').forEach(function (b) {
       var on = b.getAttribute('data-judgment') === state.settings.judgment;
       b.classList.toggle('on', on);
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
-    $('#optHideMeaning').checked = state.settings.hideMeaning;
-    $('#optHideMeaning2').checked = state.settings.hideMeaning;
-    $('#optManual').checked = state.settings.manual;
-    $('#optManual2').checked = state.settings.manual;
-    $('#optSound').checked = state.settings.sound;
-    $('#optVibrate').checked = state.settings.vibrate;
-    $('#ttsRate').value = String(state.settings.ttsRate);
-    $('#ttsRateLabel').textContent = Number(state.settings.ttsRate).toFixed(2).replace(/0$/, '');
-    var note = (state.settings.judgment === 'strict' ? '엄격 판정' : '기본 판정') + ' · ' +
-      (state.settings.hideMeaning ? '뜻 가림' : '뜻 보임') + ' · ' +
-      (state.settings.manual ? '수동 테스트' : '음성 인식');
-    $('#optionSummaryNote').textContent = note;
+    var hid = $('#optHideMeaning'); if (hid) hid.checked = state.settings.hideMeaning;
+    var man = $('#optManual'); if (man) man.checked = state.settings.manual;
+    var snd = $('#optSound'); if (snd) snd.checked = state.settings.sound;
+    var vib = $('#optVibrate'); if (vib) vib.checked = state.settings.vibrate;
+    var rate = $('#ttsRate'); if (rate) rate.value = String(state.settings.ttsRate);
+    var rl = $('#ttsRateLabel'); if (rl) rl.textContent = Number(state.settings.ttsRate).toFixed(2).replace(/0$/, '');
     // 읽기 화면에도 즉시 반영
     if (state.current) {
-      $('#meaningText').classList.toggle('is-hidden', !!state.settings.hideMeaning);
-      $('#btnEye').setAttribute('aria-pressed', state.settings.hideMeaning ? 'true' : 'false');
-      $('#btnEyeText').textContent = state.settings.hideMeaning ? '뜻 보기' : '뜻 가리기';
+      var mt = $('#meaningText'); if (mt) mt.classList.toggle('is-hidden', !!state.settings.hideMeaning);
     }
     syncManualUI();
   }
 
   function syncManualUI() {
     var manual = !!state.settings.manual;
-    $('#manualPanel').hidden = !(manual && state.phase === 'read');
-    $('#liveBox').hidden = manual && state.phase === 'read';
+    var panel = $('#manualPanel'); if (panel) panel.hidden = !(manual && state.phase === 'read');
+    var live = $('#liveBox'); if (live) live.hidden = manual && state.phase === 'read';
+    var micRow = $('#micRow'); if (micRow) micRow.hidden = manual && state.phase === 'read';
   }
 
   function showAutofill(text) {
@@ -433,7 +411,6 @@
     state.assignLoaded = true;
     if (book) {
       showAutofill('학생배정에서 불러왔어요 · ' + (a.name || state.name) + ' · ' + book.book + ' ' + book.version + ' · DAY ' + state.startDay + '부터 ' + state.dayCount + '일');
-      if ($('#optionMore')) $('#studentMore').open = true;
       return true;
     }
     showToast('배정의 단어장을 찾지 못했어요: ' + a.book + ' ' + a.version);
@@ -496,8 +473,23 @@
 
   function setMicUI(kind, text) {
     var dot = $('#micDot'), st = $('#micState'), tg = $('#btnMicToggle');
-    dot.className = 'mic-dot' + (kind === 'on' ? ' on' : kind === 'err' ? ' err' : '');
-    st.textContent = text;
+    if (dot) dot.className = 'mic-dot' + (kind === 'on' ? ' on' : kind === 'err' ? ' err' : '');
+    if (st) st.textContent = text;
+    var big = $('#btnBigMic'), bl = $('#bigMicLabel');
+    if (big) {
+      big.hidden = !!state.settings.manual;
+      big.classList.toggle('listening', kind === 'on');
+      big.classList.toggle('off', !rec.wanted && kind !== 'err');
+      big.classList.toggle('err', kind === 'err');
+      big.setAttribute('aria-pressed', kind === 'on' ? 'true' : 'false');
+    }
+    if (bl) {
+      bl.textContent = kind === 'on' ? '듣는 중…'
+        : kind === 'err' ? '마이크를 확인해 주세요'
+        : kind === 'off' ? '누르면 마이크 켜짐'
+        : '마이크 준비 중…';
+    }
+    if (!tg) return;
     if (state.settings.manual) {
       tg.hidden = true;
       return;
@@ -780,7 +772,19 @@
     var total = state.session.words.length;
     var frac = total ? Math.min(1, (state.index + state.stamps / 5) / total) : 0;
     $('#progressBar').style.width = (frac * 100).toFixed(2) + '%';
-    $('#wordProgress').textContent = (state.index + 1) + ' / ' + total + ' 단어';
+    $('#wordProgress').textContent = (state.index + 1) + ' / ' + total;
+  }
+
+  /* 다음 단어로 넘기기 (작은 보조 버튼) — 마지막 단어는 5회 통과로 마무리 */
+  function onNextWordClick() {
+    if (state.phase !== 'read' || state.finished || state.transitioning || !state.session) return;
+    if (state.index >= state.session.words.length - 1) {
+      showToast('마지막 단어예요. 5회 통과하면 완료돼요.');
+      return;
+    }
+    state.index++;
+    loadCurrentWord();
+    debug.events.push({ t: Date.now(), e: 'word:skip', index: state.index });
   }
 
   function dayIndexInSession(word) {
@@ -798,7 +802,7 @@
     state.stamps = 0;
     state.wordWrong = 0;
     state.transitioning = false;
-    $('#dayChip').textContent = 'DAY ' + w.day;
+    var dc = $('#dayChip'); if (dc) dc.textContent = 'DAY ' + w.day;
     $('#wordMeta').textContent = 'DAY ' + w.day + ' · ' + dayIndexInSession(w) + '번째 단어';
 
     var wt = $('#wordText');
@@ -819,8 +823,6 @@
       mt.classList.add('no-meaning');
     }
     mt.classList.toggle('is-hidden', !!state.settings.hideMeaning);
-    $('#btnEye').setAttribute('aria-pressed', state.settings.hideMeaning ? 'true' : 'false');
-    $('#btnEyeText').textContent = state.settings.hideMeaning ? '뜻 보기' : '뜻 가리기';
 
     $$('#stamps .stamp').forEach(function (el) { el.classList.remove('filled', 'just'); });
     $('#stampCaption').textContent = '0 / 5 회 통과';
@@ -1114,31 +1116,35 @@
   function renderSaveCard(record) {
     var card = $('#saveCard');
     var ico = $('#saveIco'), title = $('#saveTitle'), desc = $('#saveDesc'), resend = $('#btnResend');
+    if (!card) return;
     card.classList.remove('sent', 'fail');
     resend.hidden = true;
     if (!webhookUrl()) {
+      // 학생 화면에서는 연동·설정 안내를 숨김 (기기에만 저장)
+      card.hidden = true;
       ico.textContent = '💾';
       title.textContent = '이 기기에 저장했어요';
-      desc.textContent = '구글시트 연동 전이라 이 기기에만 기록됩니다. config.js에 SHEETS_WEBHOOK_URL을 넣으면 [에코] 기록원본으로 자동 전송돼요.';
+      desc.textContent = '이 기기에만 기록됩니다.';
       return;
     }
+    card.hidden = false;
     if (record.sending) {
       ico.textContent = '…';
-      title.textContent = '구글시트로 보내는 중…';
-      desc.textContent = '[에코] 기록원본에 기록을 추가하고 있어요.';
+      title.textContent = '선생님께 보내는 중…';
+      desc.textContent = '';
       return;
     }
     if (record.sent) {
       card.classList.add('sent');
       ico.textContent = '✓';
-      title.textContent = '구글시트 [에코] 기록원본에 보냈어요';
-      desc.textContent = (record.sentAt ? new Date(record.sentAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' 전송 완료 · ' : '') + '이 기기에도 저장돼 있어요.';
+      title.textContent = '선생님께 보냈어요';
+      desc.textContent = (record.sentAt ? new Date(record.sentAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
       return;
     }
     card.classList.add('fail');
     ico.textContent = '!';
-    title.textContent = '시트 전송에 실패했어요';
-    desc.textContent = (record.sendError ? '(' + record.sendError + ') ' : '') + '이 기기에는 저장돼 있어요. 인터넷을 확인하고 다시 전송을 눌러 주세요.';
+    title.textContent = '기록을 보내지 못했어요';
+    desc.textContent = '인터넷을 확인하고 다시 눌러 주세요.';
     resend.hidden = false;
   }
 
@@ -1607,28 +1613,30 @@
     resend.hidden = true;
     if (!rec) return;
     if (!webhookUrl()) {
+      card.hidden = true;
       ico.textContent = '💾';
       title.textContent = '이 기기에 저장했어요';
-      desc.textContent = '구글시트 연동 전이라 이 기기에만 기록됩니다.';
+      desc.textContent = '이 기기에만 기록됩니다.';
       return;
     }
+    card.hidden = false;
     if (rec.sending) {
       ico.textContent = '…';
-      title.textContent = '구글시트 [에코] 기록원본에 보내는 중…';
+      title.textContent = '선생님께 보내는 중…';
       desc.textContent = '';
       return;
     }
     if (rec.sent) {
       card.classList.add('sent');
       ico.textContent = '✓';
-      title.textContent = '구글시트 [에코] 기록원본에 보냈어요';
-      desc.textContent = (rec.sentAt ? new Date(rec.sentAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + ' 전송 완료 · ' : '') + '이 기기에도 저장돼 있어요.';
+      title.textContent = '선생님께 보냈어요';
+      desc.textContent = (rec.sentAt ? new Date(rec.sentAt).toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '');
       return;
     }
     card.classList.add('fail');
     ico.textContent = '!';
-    title.textContent = '시트 전송에 실패했어요';
-    desc.textContent = (rec.sendError ? '(' + rec.sendError + ') ' : '') + '인터넷을 확인하고 다시 전송을 눌러 주세요.';
+    title.textContent = '기록을 보내지 못했어요';
+    desc.textContent = '인터넷을 확인하고 다시 눌러 주세요.';
     resend.hidden = false;
   }
 
@@ -1793,6 +1801,8 @@
     $('#btnCallSkipWait').hidden = !manual;
     var tg = $('#btnCallMicToggle');
     if (tg) tg.hidden = manual;
+    var live = $('#callLiveBox');
+    if (live) live.hidden = manual;
   }
 
   /* ---------- 확인 콜 TTS (한국어 뜻 / 영어 발음) ---------- */
@@ -2215,7 +2225,7 @@
 
   function fillCallResultCards() {
     var t = call.targetCount || 0;
-    $('#callPassLead').textContent = '맞춘 개수: ' + call.callScore + ' / ' + t;
+    $('#callPassLead').textContent = '확인 콜 ' + call.attempt + '회차 통과 · 맞춘 개수: ' + call.callScore + ' / ' + t;
     $('#callPassScore').textContent = call.callScore + ' / ' + t;
     $('#callPassTime').textContent = call.callDuration || E.formatDuration(Math.max(0, Math.min(Date.now() - call.startedAt, CALL_CFG.durationMs)));
     $('#callPassTries').textContent = call.attempts + '회';
@@ -2313,7 +2323,7 @@
         txt = '📞 확인 콜 이어하기 (남은 ' + formatCountdown(call.deadlineAt - Date.now()) + ')';
         statusLine = '확인 콜 진행 중: ' + call.passedCount + '/' + target + ' 통과';
       } else {
-        txt = '📞 인앱 확인 콜 시작하기 (2분 · ' + target + '개)';
+        txt = '📞 확인 콜 시작하기 (2분 · ' + target + '개)';
         statusLine = (target < CALL_CFG.targetPass) ? ('오늘 범위가 ' + target + '단어라 ' + target + '개 통과로 진행해요.') : '';
       }
       if (btn.textContent !== txt) btn.textContent = txt;
@@ -2513,10 +2523,20 @@
   /* ============================================================
      이벤트 연결
      ============================================================ */
+  function toggleMicFromUI() {
+    if (state.settings.manual) return;
+    if (rec.wanted) {
+      stopMic();
+      setMicUI('off', '마이크 꺼짐 — 다시 누르면 켜져요');
+    } else {
+      showMicHelp(false);
+      startMic();
+    }
+  }
+
   function bindEvents() {
-    // 상단 선생님 버튼
+    // 교사용 설정 (접혀 있는 모달)
     $('#btnTeacher').addEventListener('click', function () { openTeacher(); });
-    $('#btnReadTeacher').addEventListener('click', function () { openTeacher(); });
     $('#btnCloseTeacher').addEventListener('click', function () { closeOverlay('#teacherOverlay'); });
     $('#btnClosePreview').addEventListener('click', function () { closeOverlay('#previewOverlay'); });
 
@@ -2553,16 +2573,8 @@
       state.settings.judgment = btn.getAttribute('data-judgment');
       saveSettings(); syncOptionUI();
     });
-    $('#judgmentSeg2').addEventListener('click', function (e) {
-      var btn = e.target.closest('button[data-judgment]');
-      if (!btn) return;
-      state.settings.judgment = btn.getAttribute('data-judgment');
-      saveSettings(); syncOptionUI();
-    });
     $('#optHideMeaning').addEventListener('change', function () { state.settings.hideMeaning = this.checked; saveSettings(); syncOptionUI(); });
-    $('#optHideMeaning2').addEventListener('change', function () { state.settings.hideMeaning = this.checked; saveSettings(); syncOptionUI(); });
     $('#optManual').addEventListener('change', function () { setManual(this.checked); });
-    $('#optManual2').addEventListener('change', function () { setManual(this.checked); });
     $('#optSound').addEventListener('change', function () { state.settings.sound = this.checked; saveSettings(); });
     $('#optVibrate').addEventListener('change', function () { state.settings.vibrate = this.checked; saveSettings(); });
     $('#ttsRate').addEventListener('input', function () { state.settings.ttsRate = Number(this.value); saveSettings(); syncOptionUI(); });
@@ -2577,21 +2589,10 @@
       setScreen('setup');
       refreshRangeSummary();
     });
-    $('#btnEye').addEventListener('click', function () {
-      state.settings.hideMeaning = !state.settings.hideMeaning;
-      saveSettings(); syncOptionUI();
-    });
     $('#btnListen').addEventListener('click', function () { speakWord(false); });
-    $('#btnMicToggle').addEventListener('click', function () {
-      if (state.settings.manual) return;
-      if (rec.wanted) {
-        stopMic();
-        setMicUI('off', '음성 인식 꺼짐 — 아래 버튼으로 다시 켜요');
-      } else {
-        showMicHelp(false);
-        startMic();
-      }
-    });
+    $('#btnNextWord').addEventListener('click', onNextWordClick);
+    $('#btnBigMic').addEventListener('click', toggleMicFromUI);
+    $('#btnMicToggle').addEventListener('click', toggleMicFromUI);
     $('#btnEnableManualFromHelp').addEventListener('click', function () {
       setManual(true);
       showMicHelp(false);
@@ -2795,6 +2796,7 @@
       $('#startDaySelect').innerHTML = '<option value="1">DAY 1</option>';
       $('#rsRange').textContent = '데이터 없음';
       $('#rsCount').textContent = '—';
+      $('#rsSub').hidden = false;
       $('#rsSub').textContent = msg;
       $('#btnStart').disabled = true;
       showToast('단어 데이터를 불러오지 못했어요', 3600);
