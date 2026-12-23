@@ -67,25 +67,49 @@
         <input id="nameInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="예: 홍길동" maxlength="20">
       </div>
 
-      <div class="field">
-        <label for="bookSelect">단어장</label>
-        <select id="bookSelect" aria-describedby="bookHint"></select>
-        <p class="hint" id="bookHint"></p>
+      <!-- 🔒 담임선생님 배정 (기본 · 학생은 수정 불가) -->
+      <div class="assign-locked" id="assignLocked" aria-label="담임선생님 배정">
+        <div class="al-head">
+          <span class="al-lock">
+            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            <span>담임선생님 배정</span>
+          </span>
+          <span class="al-teacher" id="assignTeacher"></span>
+        </div>
+        <div class="al-book" id="assignBookName">—</div>
+        <div class="al-range">
+          <span class="al-range-k">오늘 범위</span>
+          <strong class="al-range-v" id="assignRange">DAY —</strong>
+        </div>
+        <div class="al-meta">
+          <span id="assignCount">—</span><span class="dot">·</span><span id="assignTotal">—</span>
+        </div>
+        <p class="al-stats" id="assignStats" hidden></p>
       </div>
 
-      <div class="field">
-        <span class="label" id="rangeLabel">범위</span>
-        <div class="range-row">
-          <select id="startDaySelect" aria-label="시작 DAY"></select>
-          <div class="seg" role="group" aria-labelledby="rangeLabel" id="daysSeg">
-            <button type="button" data-days="5">5 DAY</button>
-            <button type="button" data-days="10" class="on">10 DAY</button>
+      <!-- 교사 테스트용 범위 편집 (평소엔 숨김 · 교사용 설정에서 잠금 해제 시에만 표시) -->
+      <div class="range-editor" id="rangeEditor" hidden>
+        <p class="re-note">교사 테스트 모드 — 단어장·시작 DAY·5/10 DAY를 직접 설정합니다.</p>
+        <div class="field">
+          <label for="bookSelect">단어장</label>
+          <select id="bookSelect" aria-describedby="bookHint"></select>
+          <p class="hint" id="bookHint"></p>
+        </div>
+
+        <div class="field">
+          <span class="label" id="rangeLabel">범위</span>
+          <div class="range-row">
+            <select id="startDaySelect" aria-label="시작 DAY"></select>
+            <div class="seg" role="group" aria-labelledby="rangeLabel" id="daysSeg">
+              <button type="button" data-days="5">5 DAY</button>
+              <button type="button" data-days="10" class="on">10 DAY</button>
+            </div>
           </div>
+          <div class="range-summary" id="rangeSummary" aria-live="polite">
+            <span id="rsRange">DAY 1~10</span><span class="dot">·</span><span id="rsCount">250단어</span>
+          </div>
+          <div class="rs-sub" id="rsSub" hidden></div>
         </div>
-        <div class="range-summary" id="rangeSummary" aria-live="polite">
-          <span id="rsRange">DAY 1~10</span><span class="dot">·</span><span id="rsCount">250단어</span>
-        </div>
-        <div class="rs-sub" id="rsSub" hidden></div>
       </div>
 
       <div class="start-row">
@@ -99,6 +123,16 @@
         </p>
       </div>
     </div>
+
+    <!-- 어제 하루치 보충 (조용한 보조 카드 · 어제 1건이 밀렸을 때만 보임) -->
+    <div class="makeup-card" id="makeupCard" hidden>
+      <div class="mk-text">
+        <strong>어제 못 읽은 분량이 있어요</strong>
+        <span id="makeupDesc">어제 보충 · 2배로 읽어요</span>
+      </div>
+      <button type="button" class="mk-btn" id="btnMakeup">밀린 범위 보충하기</button>
+    </div>
+    <p class="makeup-cap" id="makeupCap" hidden>이틀 전 이전 밀린 분량은 보충할 수 없어요.</p>
   </section>
 
   <!-- ══════════════ ② 음독 ══════════════ -->
@@ -402,6 +436,29 @@
     <div class="sheet-body">
 
       <div class="t-block">
+        <h3>학생 배정 잠금 🔒</h3>
+        <p class="hint">기본은 <b>잠금</b> 상태예요. 학생은 배정된 단어장·DAY 범위를 바꿀 수 없고 <b>시작하기</b>만 누릅니다. (새로고침하면 다시 잠겨요)</p>
+        <label class="opt-row switch-row">
+          <div><strong>학생 배정 잠금 해제</strong><small>담임선생님만 — 학생 화면에 단어장·범위 편집 칸이 나타납니다</small></div>
+          <input type="checkbox" class="switch" id="optUnlock">
+        </label>
+        <label class="opt-row switch-row">
+          <div><strong>범위 직접 설정 (교사 테스트용)</strong><small>단어장 · 시작 DAY · 5/10 DAY를 직접 골라 시험합니다</small></div>
+          <input type="checkbox" class="switch" id="optTeacherRange">
+        </label>
+      </div>
+
+      <div class="t-block">
+        <h3>운영 규칙 (자동 진도 · 면제 · 보충)</h3>
+        <ul class="rule-list">
+          <li>매일(주 7회·토·일 포함) <b>오늘 범위</b>가 자동으로 다음 DAY로 넘어갑니다. (경과일 × 하루 DAY수, 총 DAY를 넘으면 1부터 순환 회독)</li>
+          <li>가족여행·명절·병결 등 선생님 허가 생략일은 <code>[에코] 기록원본</code>의 <b>통과여부</b>를 <code>면제</code>로 입력하고 비고에 사유를 적습니다. (완료로 인정)</li>
+          <li>이번 주 미완료가 <b>3회 이상</b>이면 현황판에 <b>주말 등원</b>으로 표시됩니다.</li>
+          <li>하루 못 읽은 분량은 다음 날 2배로 보충할 수 있지만, <b>어제 하루치 1건만</b> 가능합니다. 보충 완료 시 <code>보충완료(실제완료일: 날짜)</code>가 비고에 남습니다.</li>
+        </ul>
+      </div>
+
+      <div class="t-block">
         <h3>구글시트 연동</h3>
         <div class="t-status" id="webhookStatus">확인 중…</div>
         <p class="hint">연동 주소는 <code>js/config.js</code>의 <code>SHEETS_WEBHOOK_URL</code>에 넣습니다. 비어 있으면 이 기기에만 저장돼요.</p>
@@ -474,6 +531,7 @@
         <p class="hint">주소 뒤에 붙이면 이름·단어장·범위가 자동으로 채워져요.</p>
         <code class="url-sample">?name=홍길동&amp;book=고등_수능2000_신판&amp;start=11&amp;days=10</code>
         <p class="hint">추가 옵션: <code>demo=1</code>(시범 3단어) · <code>demo=5</code>(시범 5단어) · <code>manual=1</code>(수동 모드) · <code>mode=strict</code> · <code>hide=1</code> · <code>autostart=1</code></p>
+        <p class="hint">보충 테스트(시트 연동 전): <code>?name=김민수&amp;book=중등_BASIC_신판&amp;start=21&amp;days=10&amp;missed=11-20</code> — 어제 DAY 11~20 이 밀린 것으로 표시됩니다. <code>missed=11-20,1-10</code>처럼 두 번째 항목부터는 '이틀 전 이전' 밀린 분량으로 안내됩니다.</p>
       </div>
 
     </div>

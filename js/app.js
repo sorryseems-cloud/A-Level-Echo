@@ -16,7 +16,8 @@
     settings: 'alevel-echo:settings:v1',
     records: 'alevel-echo:records:v1',
     last: 'alevel-echo:last:v1',
-    call: 'alevel-echo:call:v1'
+    call: 'alevel-echo:call:v1',
+    makeup: 'alevel-echo:makeup:v1'
   };
 
   /* ---------- 상태 ---------- */
@@ -59,7 +60,16 @@
     lastRecord: null,
     previewWords: [],
     urlFilled: false,
-    assignLoaded: false
+    assignLoaded: false,
+    locked: true,               // 학생 배정 잠금 (기본) — 교사용 설정에서만 해제
+    assignment: null,           // {teacher, startDate, totalDays, todayRangeText, todayStartDay, todayDays}
+    makeupAllowed: null,        // 어제 하루치 보충 가능 1건 (doGet makeupAllowed 또는 ?missed= 테스트)
+    missedList: [],
+    olderMissed: [],
+    weekMissed: 0,
+    weekendRequired: false,
+    makeupDoneToday: false,
+    makeupRun: null             // 보충 세션: {date, startDay, endDay, rangeText}
   };
 
   /* 테스트·검증용 진단 객체 (화면에는 영향 없음) */
@@ -139,6 +149,20 @@
     }
     if (last.startDay) state.startDay = last.startDay;
   }
+
+  /* ---------- 날짜 도우미 (보충은 '어제' 하루치만) ---------- */
+  function parseISODate(iso) {
+    var m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(String(iso || ''));
+    return m ? new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])) : null;
+  }
+  function addDaysISO(iso, n) {
+    var d = parseISODate(iso);
+    if (!d) return '';
+    d.setDate(d.getDate() + n);
+    return E.dateISO(d);
+  }
+  function todayISO() { return E.dateISO(new Date()); }
+  function yesterdayISO() { return addDaysISO(todayISO(), -1); }
 
   /* ============================================================
      교재 목록 · 데이터 로딩
@@ -233,28 +257,134 @@
     return state.books.find(function (b) { return b.id === id; }) || null;
   }
 
-  /* 범위 요약 갱신 — 한 줄로 간단히 (DAY 1~5 · 250단어) */
+  /* 범위 요약 갱신 — 한 줄로 간단히 (DAY 1~5 · 250단어) + 잠금 카드(배정) 요약 */
   var summaryToken = 0;
   function refreshRangeSummary() {
     var book = state.book || currentBook();
     if (!book) return;
     var token = ++summaryToken;
     var rsRange = $('#rsRange'), rsCount = $('#rsCount'), rsSub = $('#rsSub');
-    rsRange.textContent = '…'; rsCount.textContent = '불러오는 중';
+    if (rsRange) rsRange.textContent = '…';
+    if (rsCount) rsCount.textContent = '불러오는 중';
     if (rsSub) { rsSub.hidden = true; rsSub.textContent = ''; }
     getBookData(book.id).then(function (data) {
       if (token !== summaryToken) return;
       var s = E.clampInt(state.startDay, 1, book.dayCount);
       state.startDay = s;
-      $('#startDaySelect').value = String(s);
+      if ($('#startDaySelect')) $('#startDaySelect').value = String(s);
       var session = E.buildSessionWords(data.words, s, state.dayCount, state.demo, state.demoCount);
       state.sessionPreview = session;
-      rsRange.textContent = session.rangeLabel;
-      rsCount.textContent = session.words.length.toLocaleString() + '단어';
+      if (rsRange) rsRange.textContent = session.rangeLabel;
+      if (rsCount) rsCount.textContent = session.words.length.toLocaleString() + '단어';
+      renderLockedSummary(session);
     }).catch(function (err) {
       if (token !== summaryToken) return;
-      rsRange.textContent = '불러오기 실패'; rsCount.textContent = '';
+      if (rsRange) rsRange.textContent = '불러오기 실패';
+      if (rsCount) rsCount.textContent = '';
       if (rsSub) { rsSub.hidden = false; rsSub.textContent = errorMessage(err); }
+      renderLockedSummary(null);
+    });
+  }
+
+  /* ============================================================
+     🔒 잠금 배정 카드 · 보충 카드 · 교사용 잠금 해제
+     ============================================================ */
+  function renderLockedSummary(session) {
+    var rg = $('#assignRange'), ct = $('#assignCount');
+    if (rg) rg.textContent = session ? session.rangeLabel : '—';
+    if (ct) ct.textContent = session ? (session.words.length.toLocaleString() + '단어') : '—';
+    renderLockedCard();
+  }
+
+  function renderLockedCard() {
+    var b = state.book;
+    var elBook = $('#assignBookName');
+    if (elBook) elBook.textContent = b ? (b.book + ' · ' + b.version) : '—';
+    var t = $('#assignTeacher');
+    if (t) {
+      var th = (state.assignment && state.assignment.teacher) || state.teacher || '';
+      t.textContent = th ? ('담당 ' + th + ' 선생님') : '';
+    }
+    var tot = $('#assignTotal');
+    if (tot) {
+      var td = (state.assignment && state.assignment.totalDays) || (b && b.dayCount) || '';
+      tot.textContent = td ? ('총 ' + td + ' DAY') : '';
+    }
+    var st = $('#assignStats');
+    if (st) {
+      var hasInfo = !!state.assignment || state.weekMissed > 0 || state.weekendRequired;
+      var parts = [];
+      if (hasInfo) {
+        parts.push('이번 주 미완료 ' + (state.weekMissed || 0) + '회');
+        if (state.weekendRequired) parts.push('주말 등원 대상');
+      }
+      st.hidden = parts.length === 0;
+      st.textContent = parts.join(' · ');
+      st.classList.toggle('warn', !!state.weekendRequired);
+    }
+  }
+
+  function renderMakeupUI() {
+    var card = $('#makeupCard'), cap = $('#makeupCap'), btn = $('#btnMakeup'), desc = $('#makeupDesc');
+    if (!card) return;
+    var mk = state.makeupAllowed;
+    var show = !!(mk && !state.makeupDoneToday);
+    card.hidden = !show;
+    if (show) {
+      btn.textContent = '밀린 범위 보충하기 (어제 ' + mk.rangeText + ')';
+      desc.textContent = '어제 못 읽은 ' + mk.rangeText + ' · 오늘 범위와 함께 2배로 읽어요';
+    }
+    var older = (state.olderMissed || []).length;
+    if (cap) {
+      cap.hidden = older === 0;
+      if (older > 0) cap.textContent = '이틀 전 이전 밀린 분량은 보충할 수 없어요.';
+    }
+  }
+
+  function applyLockUI() {
+    var ed = $('#rangeEditor'), lk = $('#assignLocked');
+    if (ed) ed.hidden = state.locked;
+    if (lk) lk.hidden = !state.locked;
+    var u = $('#optUnlock'), t = $('#optTeacherRange');
+    if (u) u.checked = !state.locked;
+    if (t) t.checked = !state.locked;
+  }
+
+  function setLocked(locked, quiet) {
+    state.locked = !!locked;
+    applyLockUI();
+    refreshRangeSummary();
+    debug.events.push({ t: Date.now(), e: 'lock:' + (state.locked ? 'locked' : 'unlocked') });
+    if (!quiet) {
+      showToast(state.locked ? '학생 배정 잠금 상태 (학생은 범위를 바꿀 수 없어요)' : '교사 테스트 모드 — 범위를 직접 설정할 수 있어요');
+    }
+  }
+
+  /* 어제 하루치 보충 시작 */
+  function onMakeupClick() {
+    readStudentFields();
+    if (!state.name) {
+      showToast('학생 이름을 입력해 주세요');
+      $('#nameInput').focus();
+      return;
+    }
+    var mk = state.makeupAllowed;
+    if (!mk || state.makeupDoneToday) return;
+    var book = currentBook();
+    if (!book) { showToast('단어장을 불러오지 못했어요'); return; }
+    state.book = book;
+    state.makeupRun = mk;
+    var cached = state.dataCache[book.id];
+    if (cached) { runStart(cached); return; }
+    var btn = $('#btnMakeup');
+    btn.disabled = true;
+    getBookData(book.id).then(function (data) {
+      btn.disabled = false;
+      runStart(data);
+    }).catch(function (err) {
+      btn.disabled = false;
+      state.makeupRun = null;
+      showToast(errorMessage(err), 3600);
     });
   }
 
@@ -371,12 +501,44 @@
     if (p.get('hide') === '1') state.settings.hideMeaning = true;
     if (p.get('autostart') === '1') info.autostart = true;
     if (p.get('assign') === '1') info.assign = true;
+    var mkInfo = parseMissedParam(p.get('missed') || p.get('makeup') || '');
+    if (mkInfo) info.missed = true;
 
-    state.urlFilled = !!(info.name || info.hasBook || info.hasStart || info.hasDays || p.get('demo') || p.get('manual') || p.get('mode') || p.get('hide'));
-    if (state.urlFilled && !(p.get('assign') === '1' && !info.name)) {
+    var marked = !!(info.name || info.hasBook || info.hasStart || info.hasDays || p.get('demo') || p.get('manual') || p.get('mode') || p.get('hide') || mkInfo);
+    state.urlFilled = marked;
+    if (marked && !(p.get('assign') === '1' && !info.name)) {
       showAutofill('주소에서 자동으로 채웠어요' + (info.name ? ' · ' + info.name : ''));
     }
     return info;
+  }
+
+  /** URL 테스트용 보충 파라미터 (?missed=11-20 또는 ?missed=11-20,1-10)
+   *  · 첫 항목 = 어제 하루치(보충 가능 1건), 두 번째부터는 '이틀 전 이전' 밀린 분량으로 안내만
+   */
+  function parseMissedParam(raw) {
+    raw = String(raw || '').trim();
+    if (!raw) return null;
+    var parts = raw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    var items = [];
+    var y = yesterdayISO();
+    for (var i = 0; i < parts.length; i++) {
+      var m = /^(\d{1,2})\s*[-~]\s*(\d{1,2})$/.exec(parts[i]);
+      if (!m) continue;
+      var s = parseInt(m[1], 10), e = parseInt(m[2], 10);
+      if (s < 1 || e < s) continue;
+      items.push({
+        date: addDaysISO(y, -i),
+        startDay: s, endDay: e,
+        rangeText: s === e ? ('DAY ' + s) : ('DAY ' + s + '~' + e)
+      });
+    }
+    if (!items.length) return null;
+    state.makeupAllowed = items[0];
+    state.missedList = items.slice();
+    state.olderMissed = items.slice(1);
+    state.weekMissed = items.length;
+    state.weekendRequired = items.length >= 3;
+    return { count: items.length };
   }
 
   function lookupAssignment(name) {
@@ -401,16 +563,43 @@
       $('#bookSelect').value = book.id;
       populateStartDay();
     }
-    if (a.startDay) {
-      state.startDay = E.clampInt(a.startDay, 1, state.book.dayCount);
-      $('#startDaySelect').value = String(state.startDay);
+    // v1.2.0 : 오늘 범위(자동 진도) — 없으면 배정의 시작 DAY 그대로
+    var todayStart = (typeof a.todayStartDay === 'number' && a.todayStartDay > 0) ? a.todayStartDay : (a.startDay || 1);
+    var todayDays = (a.todayDays === 5 || a.todayDays === 10) ? a.todayDays : ((a.days === 5 || a.days === 10) ? a.days : state.dayCount);
+    if (book) {
+      state.startDay = E.clampInt(todayStart, 1, book.dayCount);
+    } else {
+      state.startDay = Math.max(1, todayStart);
     }
-    if (a.days === 5 || a.days === 10) state.dayCount = a.days;
+    state.dayCount = todayDays;
+    if ($('#startDaySelect')) $('#startDaySelect').value = String(state.startDay);
     syncDaysSeg();
+
+    state.assignment = {
+      teacher: a.teacher || state.teacher || '',
+      startDate: a.startDate || '',
+      totalDays: a.totalDays || (book ? book.dayCount : null),
+      todayRangeText: a.todayRangeText || '',
+      todayStartDay: state.startDay,
+      todayDays: state.dayCount,
+      row: a.row || null
+    };
+    state.makeupAllowed = a.makeupAllowed || null;
+    state.missedList = Array.isArray(a.missedList) ? a.missedList : [];
+    state.weekMissed = (typeof a.weekMissed === 'number') ? a.weekMissed : 0;
+    state.weekendRequired = !!a.weekendRequired;
+    var y = yesterdayISO();
+    state.olderMissed = state.missedList.filter(function (m) { return m.date !== y; });
+    state.makeupDoneToday = false;
+    state.makeupRun = null;
+
     refreshRangeSummary();
+    renderLockedCard();
+    renderMakeupUI();
     state.assignLoaded = true;
     if (book) {
-      showAutofill('학생배정에서 불러왔어요 · ' + (a.name || state.name) + ' · ' + book.book + ' ' + book.version + ' · DAY ' + state.startDay + '부터 ' + state.dayCount + '일');
+      showAutofill('담임선생님 배정을 불러왔어요 · ' + (a.name || state.name) + ' · ' + book.book + ' ' + book.version +
+        ' · 오늘 ' + (a.todayRangeText || ('DAY ' + state.startDay + '~' + (state.startDay + state.dayCount - 1))));
       return true;
     }
     showToast('배정의 단어장을 찾지 못했어요: ' + a.book + ' ' + a.version);
@@ -420,7 +609,10 @@
   function tryAutoAssign(name) {
     if (!name || !webhookUrl()) return;
     lookupAssignment(name).then(function (data) {
-      if (data && data.ok && data.found && data.assignment) applyAssignment(data.assignment);
+      if (data && data.ok && data.found && data.assignment) { applyAssignment(data.assignment); return; }
+      if (data && data.ok && !data.found && state.locked) {
+        showToast('‘' + name + '’ 배정을 찾지 못했어요. 선생님께 문의해 주세요.', 3200);
+      }
     }).catch(function () { /* 조용히 무시 — URL 파라미터/수동 설정으로 계속 */ });
   }
 
@@ -446,7 +638,10 @@
         (a.teacher ? '담당: ' + a.teacher + ' · ' : '') +
         '학생: ' + (a.name || '') + (a.school ? ' · ' + a.school : '') + (a.grade ? ' ' + a.grade : '') +
         '\n단어장: ' + a.book + ' · ' + a.version +
-        '\n시작 DAY: ' + a.startDay + ' · 하루 ' + a.days + '일' +
+        '\n오늘 범위: ' + (a.todayRangeText || ('DAY ' + state.startDay + '~' + (state.startDay + state.dayCount - 1))) +
+        ' · 하루 ' + a.days + 'DAY' + (a.totalDays ? ' · 총 ' + a.totalDays + ' DAY' : '') +
+        (a.weekMissed != null ? '\n이번 주 미완료 ' + a.weekMissed + '회' + (a.weekendRequired ? ' · 주말 등원 대상' : '') : '') +
+        (a.makeupAllowed ? '\n보충 가능: 어제 ' + a.makeupAllowed.rangeText : '') +
         (a.status ? ' · 상태: ' + a.status : '') +
         (data.matches > 1 ? '\n(같은 이름 ' + data.matches + '건 중 첫 번째 진행중 배정 사용)' : ''),
         ok ? 'ok' : 'bad'
@@ -1001,8 +1196,11 @@
   }
 
   function runStart(data) {
-    var session = E.buildSessionWords(data.words, state.startDay, state.dayCount, state.demo, state.demoCount);
+    var mk = state.makeupRun;
+    var session = E.buildSessionWords(data.words, mk ? mk.startDay : state.startDay, state.dayCount, state.demo, state.demoCount);
     if (!session.words.length) { showToast('이 범위에 단어가 없어요'); return; }
+    session.isMakeup = !!mk;
+    session.targetDate = mk ? mk.date : '';
     state.session = session;
     state.book = state.books.find(function (b) { return b.id === state.book.id; }) || state.book;
     state.bookData = data;
@@ -1031,6 +1229,7 @@
 
   function buildNote(rec) {
     var parts = [];
+    if (rec.isMakeup) parts.push('어제(' + rec.dateShort + ') 보충');
     if (rec.manual) parts.push('수동 테스트 모드');
     if (rec.demo) parts.push('시범 ' + (rec.wordCount || 3) + '단어');
     if (rec.judgment === 'strict') parts.push('판정: 엄격');
@@ -1042,11 +1241,15 @@
     var book = state.book;
     var session = state.session;
     var duration = E.formatDuration(state.elapsedMs);
+    var isMakeup = !!session.isMakeup;
+    var recDate = (isMakeup && parseISODate(session.targetDate)) ? parseISODate(session.targetDate) : d;
     var r = {
       id: 'r' + d.getTime(),
       createdAt: d.toISOString(),
-      date: E.dateISO(d),
-      dateShort: E.dateShort(d),
+      date: E.dateISO(recDate),
+      dateShort: E.dateShort(recDate),
+      isMakeup: isMakeup,
+      targetDate: session.targetDate || '',
       name: state.name,
       school: state.school,
       grade: state.grade,
@@ -1073,7 +1276,7 @@
       sent: false,
       sentAt: null,
       sendError: null,
-      line: E.resultLine(d, session.rangeLabel, state.elapsedMs)
+      line: E.resultLine(recDate, session.rangeLabel, state.elapsedMs)
     };
     r.note = buildNote(r);
     r.baseNote = r.note;
@@ -1092,6 +1295,12 @@
     state.lastRecord = record;
     initCallForRecord(record);
     upsertRecord(record);
+    if (record.isMakeup) {
+      state.makeupDoneToday = true;
+      state.makeupRun = null;
+      lsSet(LS.makeup, { savedOn: E.dateISO(d), targetDate: record.targetDate });
+      renderMakeupUI();
+    }
     setScreen('done');
     renderDone(record);
     updateCallEntryUI();
@@ -1103,7 +1312,10 @@
      완료 화면 · 기록 · 시트 전송
      ============================================================ */
   function renderDone(record) {
-    $('#doneNameLine').textContent = record.name + ' · ' + record.book + ' · ' + record.version + (record.demo ? ' · 시범 ' + record.wordCount + '단어' : '');
+    $('#doneHead').textContent = record.isMakeup ? '어제 분량 보충 완료!' : '오늘 음독 완료!';
+    $('#doneNameLine').textContent = record.name + ' · ' + record.book + ' · ' + record.version +
+      (record.isMakeup ? (' · 어제(' + record.dateShort + ') 보충') : '') +
+      (record.demo ? ' · 시범 ' + record.wordCount + '단어' : '');
     $('#resultLine').textContent = record.line;
     $('#statWords').textContent = record.wordCount.toLocaleString();
     $('#statStamps').textContent = record.stampsTotal.toLocaleString();
@@ -1151,6 +1363,8 @@
   function payloadFromRecord(r) {
     return {
       date: r.date,
+      isMakeup: !!r.isMakeup,
+      targetDate: r.targetDate || '',
       name: r.name,
       school: r.school || '',
       grade: r.grade || '',
@@ -1353,7 +1567,9 @@
     meta: null,
     lastCard: '',
     fbTimer: null,
-    qTimer: null
+    qTimer: null,
+    isMakeup: false,
+    targetDate: ''
   };
   state.call = call;
 
@@ -1372,7 +1588,8 @@
   function loadSavedCall() {
     var s = lsGet(LS.call, null);
     if (!s || typeof s !== 'object') return null;
-    if (s.date !== callToday()) return null;   // 날짜가 바뀐 어제 대기 상태는 버림
+    var today = callToday();
+    if (s.savedOn ? (s.savedOn !== today) : (s.date !== today)) return null;   // 날짜가 바뀐 어제 대기 상태는 버림
     return s;
   }
 
@@ -1392,6 +1609,9 @@
     }
     lsSet(LS.call, {
       date: call.date,
+      savedOn: callToday(),
+      isMakeup: !!call.isMakeup,
+      targetDate: call.targetDate || '',
       name: call.name,
       bookId: call.bookId,
       range: call.range,
@@ -1410,6 +1630,8 @@
 
   function hydrateCallFromSaved(s) {
     call.date = s.date || '';
+    call.isMakeup = !!s.isMakeup;
+    call.targetDate = s.targetDate || '';
     call.name = s.name || '';
     call.bookId = s.bookId || null;
     call.range = s.range || '';
@@ -1446,6 +1668,8 @@
   function freshCallForRecord(record) {
     call.active = false; call.screen = false; call.subphase = 'idle'; call.result = null;
     call.date = record.date; call.name = record.name; call.bookId = record.bookId; call.range = record.range;
+    call.isMakeup = !!record.isMakeup;
+    call.targetDate = record.targetDate || '';
     call.attempt = 1;
     call.pool = (state.session && state.session.words) ? state.session.words.slice() : [];
     call.targetCount = callTargetFor(call.pool);
@@ -1456,6 +1680,7 @@
       book: record.book, version: record.version, range: record.range, duration: record.duration,
       line: record.line, school: record.school, grade: record.grade, teacher: record.teacher,
       baseNote: record.baseNote || '', bookId: record.bookId,
+      isMakeup: !!record.isMakeup, targetDate: record.targetDate || '',
       startDay: record.startDay, endDay: record.endDay, days: record.days, demo: record.demo,
       wordCount: record.wordCount, stampsTotal: record.stampsTotal, totalWrong: record.totalWrong,
       attempts: record.attempts, judgment: record.judgment, manual: record.manual, elapsedMs: record.elapsedMs
@@ -1465,6 +1690,7 @@
   function initCallForRecord(record) {
     var s = loadSavedCall();
     var same = !!(s && s.date === record.date && s.name === record.name &&
+      !!s.isMakeup === !!record.isMakeup &&
       (s.bookId || null) === (record.bookId || null) && (s.range || '') === (record.range || ''));
     if (same) {
       hydrateCallFromSaved(s);
@@ -1511,7 +1737,7 @@
     hydrateCallFromSaved(s);
     var list = getRecords();
     for (var i = 0; i < list.length; i++) {
-      if (list[i].date === call.date && list[i].name === call.name) { state.lastRecord = list[i]; break; }
+      if (list[i].date === call.date && list[i].name === call.name && !!list[i].isMakeup === !!call.isMakeup) { state.lastRecord = list[i]; break; }
     }
     var expired = !call.result && call.deadlineAt && call.deadlineAt <= Date.now();
     if (expired) {
@@ -1526,15 +1752,18 @@
   }
 
   function ensureCallRecord() {
-    if (state.lastRecord && state.lastRecord.date === call.date && state.lastRecord.name === call.name) return state.lastRecord;
+    if (state.lastRecord && state.lastRecord.date === call.date && state.lastRecord.name === call.name &&
+        !!state.lastRecord.isMakeup === !!call.isMakeup) return state.lastRecord;
     var list = getRecords();
     for (var i = 0; i < list.length; i++) {
-      if (list[i].date === call.date && list[i].name === call.name) { state.lastRecord = list[i]; return list[i]; }
+      if (list[i].date === call.date && list[i].name === call.name && !!list[i].isMakeup === !!call.isMakeup) { state.lastRecord = list[i]; return list[i]; }
     }
     var m = call.meta || {};
     var d = new Date();
+    var recDate = parseISODate(call.date) || d;
     var rec = {
-      id: 'c' + d.getTime(), createdAt: d.toISOString(), date: call.date, dateShort: E.dateShort(d),
+      id: 'c' + d.getTime(), createdAt: d.toISOString(), date: call.date, dateShort: E.dateShort(recDate),
+      isMakeup: !!call.isMakeup, targetDate: call.targetDate || '',
       name: call.name, school: m.school || '', grade: m.grade || '', teacher: m.teacher || '',
       book: m.book || '', version: m.version || '', bookId: call.bookId || m.bookId || null,
       range: m.range || call.range || '', startDay: m.startDay || 0, endDay: m.endDay || 0, days: m.days || 0,
@@ -2579,6 +2808,13 @@
     $('#optVibrate').addEventListener('change', function () { state.settings.vibrate = this.checked; saveSettings(); });
     $('#ttsRate').addEventListener('input', function () { state.settings.ttsRate = Number(this.value); saveSettings(); syncOptionUI(); });
     $('#btnStart').addEventListener('click', onStartClick);
+    $('#nameInput').addEventListener('change', function () {
+      var nm = (this.value || '').trim();
+      if (nm && webhookUrl()) tryAutoAssign(nm);
+    });
+    $('#btnMakeup').addEventListener('click', onMakeupClick);
+    $('#optUnlock').addEventListener('change', function () { setLocked(!this.checked); });
+    $('#optTeacherRange').addEventListener('change', function () { setLocked(!this.checked); });
 
     // 음독 화면
     $('#btnBackSetup').addEventListener('click', function () {
@@ -2749,6 +2985,7 @@
 
   function openTeacher() {
     renderWebhookStatus();
+    applyLockUI();
     openOverlay('#teacherOverlay', '#btnCloseTeacher');
   }
 
@@ -2759,6 +2996,9 @@
     loadSettings();
     bindEvents();
     syncOptionUI();
+    var mkSaved = lsGet(LS.makeup, null);
+    if (mkSaved && mkSaved.savedOn === todayISO()) state.makeupDoneToday = true;
+    applyLockUI();
 
     if ('speechSynthesis' in window) {
       try { window.speechSynthesis.getVoices(); window.speechSynthesis.onvoiceschanged = loadVoices; } catch (e) { /* noop */ }
@@ -2776,7 +3016,9 @@
       syncOptionUI();
       syncDaysSeg();
       syncDemoButton();
+      applyLockUI();
       refreshRangeSummary();
+      renderMakeupUI();
       renderWebhookStatus();
       restoreCallFromSaved();
       startCallClock();

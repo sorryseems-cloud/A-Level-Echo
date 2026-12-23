@@ -187,12 +187,28 @@
       picked = dayWords.slice(0, n);
       return { words: picked, startDay: start, endDay: start, requestedDays: 1, demo: true, demoCount: n, rangeLabel: 'DAY ' + start + ' 시범 ' + n + '단어' };
     }
-    var end = Math.min(maxDay, start + Math.max(1, parseInt(dayCount, 10) || 1) - 1);
-    picked = allWords.filter(function (w) { return w.day >= start && w.day <= end; })
-      .sort(function (a, b) { return (a.day - b.day) || (a.num - b.num); });
+    var count = Math.max(1, parseInt(dayCount, 10) || 1);
+    var endRaw = start + count - 1;
+    var wrapped = endRaw > maxDay;
+    var end = wrapped ? (endRaw - maxDay) : endRaw;
+    if (wrapped) {
+      // 책 끝을 넘으면 1부터 순환 회독 (예: 총 40 DAY · DAY 35부터 10DAY → DAY 35~40 / DAY 1~4)
+      picked = allWords.filter(function (w) { return w.day >= start || w.day <= end; });
+      picked.sort(function (a, b) {
+        var ka = a.day >= start ? a.day : a.day + maxDay;
+        var kb = b.day >= start ? b.day : b.day + maxDay;
+        return (ka - kb) || (a.num - b.num);
+      });
+    } else {
+      picked = allWords.filter(function (w) { return w.day >= start && w.day <= end; })
+        .sort(function (a, b) { return (a.day - b.day) || (a.num - b.num); });
+    }
+    var label;
+    if (!wrapped) label = start === end ? ('DAY ' + start) : ('DAY ' + start + '~' + end);
+    else label = 'DAY ' + start + '~' + maxDay + ' / DAY 1~' + end;
     return {
-      words: picked, startDay: start, endDay: end, requestedDays: parseInt(dayCount, 10) || 1, demo: false,
-      rangeLabel: start === end ? ('DAY ' + start) : ('DAY ' + start + '~' + end)
+      words: picked, startDay: start, endDay: end, requestedDays: count, demo: false, wrapped: wrapped,
+      rangeLabel: label
     };
   }
 

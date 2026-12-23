@@ -161,6 +161,56 @@ body.in-setup .wrap { padding-top: 10px; }
 }
 .setup-card { padding-top: 20px; }
 
+/* ---------- 🔒 담임선생님 배정 (기본 잠금 카드) ---------- */
+.assign-locked {
+  margin-top: 18px;
+  padding: 15px 16px 14px;
+  border-radius: var(--r);
+  background: linear-gradient(180deg, var(--brand-tint) 0%, var(--surface) 100%);
+  border: 1.5px solid color-mix(in srgb, var(--brand) 30%, var(--line));
+}
+.al-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.al-lock {
+  display: inline-flex; align-items: center; gap: 5px; padding: 5px 11px; border-radius: 999px;
+  background: var(--brand); color: #fff; font-size: 12px; font-weight: 800; letter-spacing: .01em;
+  box-shadow: 0 8px 16px -12px rgba(200, 16, 46, .8);
+}
+.al-lock svg { flex: none; }
+.al-teacher { font-size: 12px; color: var(--ink-3); font-weight: 700; }
+.al-book { font-size: 19px; font-weight: 800; letter-spacing: -.02em; color: var(--ink); line-height: 1.3; }
+.al-range { display: flex; align-items: baseline; gap: 9px; margin-top: 9px; flex-wrap: wrap; }
+.al-range-k { font-size: 12.5px; font-weight: 800; color: var(--ink-2); letter-spacing: .02em; }
+.al-range-v { font-size: 29px; font-weight: 800; letter-spacing: -.02em; color: var(--brand-ink); line-height: 1.1; }
+.al-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13.5px; font-weight: 700; color: var(--ink-2); }
+.al-meta .dot { color: var(--line-2); }
+.al-stats { margin-top: 9px; font-size: 12.5px; font-weight: 800; color: var(--ink-3); }
+.al-stats.warn { color: var(--brand-ink); }
+
+/* 교사 테스트용 범위 편집 (잠금 해제 시에만 보임) */
+.range-editor { margin-top: 16px; }
+.re-note { font-size: 12px; font-weight: 800; color: var(--warn-strong); margin-bottom: 12px; }
+
+/* 어제 하루치 보충 (조용한 보조 카드) */
+.makeup-card {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  margin: 0 0 12px; padding: 12px 14px; border-radius: var(--r-sm);
+  background: var(--surface-2); border: 1px dashed color-mix(in srgb, var(--brand) 35%, var(--line));
+}
+.mk-text { min-width: 0; flex: 1 1 150px; }
+.mk-text strong { display: block; font-size: 13.5px; font-weight: 800; color: var(--ink); }
+.mk-text span { display: block; font-size: 12.5px; color: var(--ink-3); font-weight: 600; margin-top: 1px; }
+.mk-btn {
+  min-height: 48px; padding: 0 16px; border-radius: 999px;
+  background: var(--surface); border: 1.5px solid color-mix(in srgb, var(--brand) 45%, var(--line));
+  color: var(--brand-ink); font-size: 13.5px; font-weight: 800; white-space: nowrap;
+}
+.mk-btn:hover { background: var(--brand-soft); }
+.makeup-cap { margin: -6px 2px 12px; font-size: 12.5px; font-weight: 700; color: var(--warn-strong); }
+.rule-list { font-size: 12.5px; color: var(--ink-2); line-height: 1.55; }
+.rule-list li { position: relative; padding-left: 13px; margin-top: 5px; }
+.rule-list li:first-child { margin-top: 0; }
+.rule-list li::before { content: "•"; position: absolute; left: 0; color: var(--brand); font-weight: 800; }
+
 .field { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
 .field + .field { margin-top: 18px; }
 .field label, .label { font-size: 13px; font-weight: 800; color: var(--ink-2); letter-spacing: .02em; }
