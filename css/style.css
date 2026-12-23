@@ -9,6 +9,7 @@
   --surface: #FFFFFF;
   --surface-2: #FFF7F7;
   --surface-3: #FEF2F2;
+  --track: #F5E2E5;
   --ink: #111827;
   --ink-2: #4B5563;
   --ink-3: #6B7280;
@@ -43,6 +44,7 @@
     --surface: #17191E;
     --surface-2: #1E1C20;
     --surface-3: #261C1F;
+    --track: #2E2327;
     --ink: #F3F4F6;
     --ink-2: #B9BEC9;
     --ink-3: #8A909D;
@@ -239,7 +241,7 @@ input::placeholder { color: var(--ink-3); font-weight: 500; }
 .progress-meta { display: flex; align-items: baseline; justify-content: center; gap: 6px; margin-bottom: 5px; font-size: 12px; color: var(--ink-3); font-weight: 700; }
 .progress-meta .prog-k { letter-spacing: .04em; }
 .progress-meta .prog-v { font-family: var(--mono); font-size: 15px; color: var(--ink); font-weight: 800; letter-spacing: .01em; }
-.progress { height: 7px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.progress { height: 7px; border-radius: 999px; background: var(--track); overflow: hidden; }
 .progress i { display: block; height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, var(--brand), var(--brand-2)); transition: width .35s cubic-bezier(.2, .8, .2, 1); }
 .timer { font-family: var(--mono); font-size: 21px; font-weight: 800; color: var(--ink); letter-spacing: .02em; font-variant-numeric: tabular-nums; }
 
@@ -462,7 +464,7 @@ body.in-call .foot { display: none; }
 .call-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 8px; }
 .call-brand { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; }
 .call-brand-t { min-width: 0; overflow: hidden; }
-.call-brand h2 { font-family: var(--disp); font-size: clamp(14px, 4.1vw, 17.5px); font-weight: 800; letter-spacing: .01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
+.call-brand h2 { font-family: var(--disp); font-size: clamp(13.5px, 3.6vw, 16.5px); font-weight: 800; letter-spacing: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; }
 .call-sub { font-size: 11.5px; color: var(--ink-3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .call-top-right { display: flex; align-items: center; gap: 2px; flex: none; }
 .attempt-badge { padding: 5px 10px; border-radius: 999px; background: var(--brand); color: #fff; font-family: var(--mono); font-size: 12px; font-weight: 800; white-space: nowrap; }
@@ -472,7 +474,7 @@ body.in-call .foot { display: none; }
 .call-timer { font-family: var(--mono); font-size: clamp(54px, 16vw, 76px); font-weight: 800; line-height: 1; letter-spacing: .02em; color: var(--ink); font-variant-numeric: tabular-nums; transition: color .2s; }
 .call-timer-box.warn .call-timer { color: var(--warn); }
 .call-timer-box.danger .call-timer { color: var(--warn-strong); }
-.call-timer-bar { height: 5px; max-width: 260px; margin: 10px auto 0; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.call-timer-bar { height: 5px; max-width: 260px; margin: 10px auto 0; border-radius: 999px; background: var(--track); overflow: hidden; }
 .call-timer-bar i { display: block; height: 100%; width: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--brand), var(--brand-2)); transition: width .25s linear; }
 .call-timer-box.warn .call-timer-bar i { background: var(--warn); }
 .call-timer-box.danger .call-timer-bar i { background: var(--warn-strong); }
