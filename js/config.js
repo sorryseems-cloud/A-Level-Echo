@@ -14,7 +14,7 @@
    ============================================================ */
 window.ECHO_CONFIG = {
   // ↓↓↓ Apps Script 웹앱 배포 URL을 여기에 붙여 넣으세요 (비어 있으면 로컬 저장만) ↓↓↓
-  SHEETS_WEBHOOK_URL: "",
+  SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
   APP_VERSION: "1.2.0",
