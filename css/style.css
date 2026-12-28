@@ -712,3 +712,26 @@ input[type="range"] { width: 130px; accent-color: var(--brand); min-height: 44px
   .sheet { max-height: none; box-shadow: none; border: 0; width: 100%; animation: none; }
   .sheet-body { overflow: visible; }
 }
+
+/* ---------- v1.4.0 : 전용코드 · PIN 잠금 · 무음 안내 · 취약 단어 복습 · 확인 콜 이탈 안내 ---------- */
+.auth-blocked {
+  margin-top: 12px; padding: 13px 15px; border-radius: var(--r-sm);
+  background: var(--warn-soft); border: 1px solid color-mix(in srgb, var(--warn) 35%, var(--line));
+  color: var(--warn-strong); font-size: 14px; font-weight: 800; line-height: 1.5;
+}
+.silence-banner {
+  display: flex; align-items: center; gap: 8px; margin: 0 0 10px; padding: 12px 14px;
+  border-radius: var(--r-sm); background: var(--surface-2); border: 1px dashed var(--line-2);
+  color: var(--ink-2); font-size: 14px; font-weight: 800; line-height: 1.4;
+}
+.review-banner {
+  margin: 0 0 10px; padding: 11px 14px; border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--brand) 8%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--brand) 35%, var(--line));
+  color: var(--brand-ink); font-size: 13.5px; font-weight: 800;
+  display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; line-height: 1.45;
+}
+.review-banner span { font-weight: 600; color: var(--ink-2); font-size: 12.5px; }
+.call-fair-note { margin-top: 9px; text-align: center; font-size: 12px; color: var(--ink-3); font-weight: 600; }
+#stamps.review { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.hidden { display: none !important; }

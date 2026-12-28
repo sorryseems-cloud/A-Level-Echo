@@ -9,6 +9,15 @@
   var CFG = window.ECHO_CONFIG || {};
   var SRClass = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 
+  /* v1.4.0 설정값 */
+  var STAGE = Number(CFG.SECURITY_STAGE) || 1;                       // 1 = 전환 중 · 2 = 전용코드 인증 + 비공개 단어 전용
+  var TEACHER_PIN_HASH = String(CFG.TEACHER_PIN_HASH || '').toLowerCase();
+  var TEACHER_PIN_MIN = Number(CFG.TEACHER_PIN_MIN_LEN) || 4;
+  var TEACHER_PIN_MAX = Number(CFG.TEACHER_PIN_MAX_LEN) || 6;
+  var WEAK_THRESHOLD = Number(CFG.WEAK_THRESHOLD) || 3;
+  var WEAK_REVIEW_PASSES = Number(CFG.WEAK_REVIEW_PASSES) || 3;
+  var SILENCE_NOTICE_MS = Math.max(1, Number(CFG.SILENCE_NOTICE_SEC) || 30) * 1000;
+
   function $(sel, root) { return (root || document).querySelector(sel); }
   function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
 
@@ -18,6 +27,11 @@
     last: 'alevel-echo:last:v1',
     call: 'alevel-echo:call:v1',
     makeup: 'alevel-echo:makeup:v1'
+  };
+  /* 현재 탭 세션에만 유지 (탭을 닫으면 자동 잠금/로그아웃) */
+  var SS = {
+    teacher: 'alevel-echo:teacher-auth:v1',
+    student: 'alevel-echo:student-auth:v1'
   };
 
   /* ---------- 상태 ---------- */
@@ -69,7 +83,16 @@
     weekMissed: 0,
     weekendRequired: false,
     makeupDoneToday: false,
-    makeupRun: null             // 보충 세션: {date, startDay, endDay, rangeText}
+    makeupRun: null,            // 보충 세션: {date, startDay, endDay, rangeText}
+    // v1.4.0
+    teacherUnlocked: false,     // 교사용 PIN 잠금 해제 (sessionStorage, 탭을 닫으면 자동 잠금)
+    studentCode: '',            // 학생 개인 전용코드 (메모리 + sessionStorage)
+    auth: { status: 'none', name: '', code: '', token: '', message: '' },  // none | ok | legacy | blocked
+    gas: { checked: false, version: '', supportsAuth: false, supportsWords: false, wordsApi: false, codeColumn: null, local: false, error: null },
+    silence: { lastAt: 0, thresholdMs: SILENCE_NOTICE_MS, shown: false, count: 0 },
+    review: { active: false, words: [], idx: 0 },   // 취약 단어 복습 단계
+    passTarget: 5,              // 현재 단어 통과 목표 (본 DAY 5회 · 복습 3회)
+    weakWords: []               // 본 DAY 에서 오발음 WEAK_THRESHOLD 이상 난 단어 목록
   };
 
   /* 테스트·검증용 진단 객체 (화면에는 영향 없음) */
@@ -78,9 +101,20 @@
     attempts: [],
     callAttempts: [],
     events: [],
-    wakeLock: { requests: 0, acquires: 0, releases: 0, errors: 0, lastError: null, held: false }
+    wakeLock: { requests: 0, acquires: 0, releases: 0, errors: 0, lastError: null, held: false },
+    teacher: { unlocked: false, attempts: 0, lockedUntil: 0, unlockedCount: 0, failCount: 0 },
+    silence: { shownCount: 0 },
+    callLeaves: []
   };
   window.__echo = { state: state, debug: debug };
+  window.__echo.teacher = {
+    verify: function (pin) { return verifyTeacherPin(pin); },
+    sha256Sync: function (str) { return sha256HexSync(str); },
+    tokenExpected: function () { return teacherTokenExpected(); },
+    isUnlocked: function () { return isTeacherUnlocked(); },
+    isManualActive: function () { return isManualActive(); }
+  };
+  window.__echo.config = { stage: STAGE, weakThreshold: WEAK_THRESHOLD, weakReviewPasses: WEAK_REVIEW_PASSES, silenceNoticeMs: SILENCE_NOTICE_MS, pinMin: TEACHER_PIN_MIN, pinMax: TEACHER_PIN_MAX };
 
   /* ============================================================
      유틸
@@ -102,6 +136,78 @@
   }
   function lsSet(key, value) {
     try { localStorage.setItem(key, JSON.stringify(value)); return true; } catch (e) { return false; }
+  }
+  function ssGet(key, fallback) {
+    try { var raw = sessionStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; } catch (e) { return fallback; }
+  }
+  function ssSet(key, value) {
+    try { sessionStorage.setItem(key, value); return true; } catch (e) { return false; }
+  }
+  function ssDel(key) { try { sessionStorage.removeItem(key); } catch (e) { /* noop */ } }
+
+  /* ============================================================
+     SHA-256 (교사용 PIN 해시 검증 — 평문은 코드에 두지 않는다)
+     ============================================================ */
+  var SHA_K = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+  ];
+  function rotr32_(x, n) { return (x >>> n) | (x << (32 - n)); }
+  function sha256HexSync(str) {
+    var s = String(str), bytes = [], i, c;
+    for (i = 0; i < s.length; i++) {
+      c = s.charCodeAt(i);
+      if (c < 0x80) bytes.push(c);
+      else if (c < 0x800) bytes.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+        var c2 = s.charCodeAt(++i), cp = 0x10000 + ((c - 0xd800) << 10) + (c2 - 0xdc00);
+        bytes.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      } else bytes.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    }
+    var bitLen = bytes.length * 8;
+    bytes.push(0x80);
+    while (bytes.length % 64 !== 56) bytes.push(0);
+    var hi = Math.floor(bitLen / 0x100000000), lo = bitLen >>> 0;
+    bytes.push((hi >>> 24) & 255, (hi >>> 16) & 255, (hi >>> 8) & 255, hi & 255, (lo >>> 24) & 255, (lo >>> 16) & 255, (lo >>> 8) & 255, lo & 255);
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var w = new Array(64), off, j, a, b, cc, d, e, f, g, hh, s0, s1, S0, S1, ch, maj, t1, t2;
+    for (off = 0; off < bytes.length; off += 64) {
+      for (j = 0; j < 16; j++) w[j] = (bytes[off + j * 4] << 24) | (bytes[off + j * 4 + 1] << 16) | (bytes[off + j * 4 + 2] << 8) | bytes[off + j * 4 + 3];
+      for (j = 16; j < 64; j++) {
+        s0 = rotr32_(w[j - 15], 7) ^ rotr32_(w[j - 15], 18) ^ (w[j - 15] >>> 3);
+        s1 = rotr32_(w[j - 2], 17) ^ rotr32_(w[j - 2], 19) ^ (w[j - 2] >>> 10);
+        w[j] = (w[j - 16] + s0 + w[j - 7] + s1) | 0;
+      }
+      a = H[0]; b = H[1]; cc = H[2]; d = H[3]; e = H[4]; f = H[5]; g = H[6]; hh = H[7];
+      for (j = 0; j < 64; j++) {
+        S1 = rotr32_(e, 6) ^ rotr32_(e, 11) ^ rotr32_(e, 25);
+        ch = (e & f) ^ (~e & g);
+        t1 = (hh + S1 + ch + SHA_K[j] + w[j]) | 0;
+        S0 = rotr32_(a, 2) ^ rotr32_(a, 13) ^ rotr32_(a, 22);
+        maj = (a & b) ^ (a & cc) ^ (b & cc);
+        t2 = (S0 + maj) | 0;
+        hh = g; g = f; f = e; e = (d + t1) | 0; d = cc; cc = b; b = a; a = (t1 + t2) | 0;
+      }
+      H[0] = (H[0] + a) | 0; H[1] = (H[1] + b) | 0; H[2] = (H[2] + cc) | 0; H[3] = (H[3] + d) | 0;
+      H[4] = (H[4] + e) | 0; H[5] = (H[5] + f) | 0; H[6] = (H[6] + g) | 0; H[7] = (H[7] + hh) | 0;
+    }
+    return H.map(function (x) { return ('00000000' + (x >>> 0).toString(16)).slice(-8); }).join('');
+  }
+  function sha256Hex(str) {
+    try {
+      if (window.crypto && window.crypto.subtle && typeof window.TextEncoder === 'function') {
+        return window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(str))).then(function (buf) {
+          return Array.prototype.map.call(new Uint8Array(buf), function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+        }).catch(function () { return sha256HexSync(str); });
+      }
+    } catch (e) { /* noop */ }
+    return Promise.resolve(sha256HexSync(str));
   }
 
   function webhookUrl() {
@@ -135,6 +241,12 @@
     }
     state.settings.judgment = state.settings.judgment === 'strict' ? 'strict' : 'basic';
     state.settings.ttsRate = Math.min(1.1, Math.max(0.6, Number(state.settings.ttsRate) || 0.85));
+    // v1.4.0 : 예전에 저장된 manual:true 가 남아 있어도 교사 PIN 세션이 없으면 강제로 끈다
+    if (state.settings.manual && !isTeacherUnlocked()) {
+      state.settings.manual = false;
+      lsSet(LS.settings, state.settings);
+      debug.events.push({ t: Date.now(), e: 'manual:reset-on-load' });
+    }
   }
   function saveSettings() { lsSet(LS.settings, state.settings); }
   function saveLast() {
@@ -166,9 +278,192 @@
   function yesterdayISO() { return addDaysISO(todayISO(), -1); }
 
   /* ============================================================
+     v1.4.0 ① 보안 2단계 — 개인 전용코드 로그인 · 퇴원 즉시 차단 · 비공개 단어 API
+     - GAS ?ping=1 의 version 이 1.4.0 이상일 때만 action=auth / action=words 를 호출한다.
+       (구버전 GAS에 action 요청을 보내면 기록으로 오인 저장될 수 있으므로 반드시 버전 확인 후에만)
+     - SECURITY_STAGE 2 : 인증 통과자만 · 공개 data/*.json 사용 안 함 (GAS action=books/words 전용)
+     - SECURITY_STAGE 1 : GAS가 아직 구버전이면 예전 방식 그대로 동작 (무중단 전환)
+     ============================================================ */
+  function versionAtLeast(v, min) {
+    var a = String(v || '').split('.').map(function (x) { return parseInt(x, 10) || 0; });
+    var b = String(min || '').split('.').map(function (x) { return parseInt(x, 10) || 0; });
+    for (var i = 0; i < Math.max(a.length, b.length); i++) {
+      var x = a[i] || 0, y = b[i] || 0;
+      if (x !== y) return x > y;
+    }
+    return true;
+  }
+  function gasPost(body) {
+    return fetchWithTimeout(webhookUrl(), {
+      method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify(body)
+    }, 12000).then(function (res) {
+      return res.text().then(function (txt) {
+        var data = null;
+        try { data = JSON.parse(txt); } catch (e) { data = null; }
+        return data || { ok: false, error: 'HTTP ' + res.status };
+      });
+    });
+  }
+  function gasPing() {
+    state.gas.local = !webhookUrl();
+    if (!webhookUrl()) return Promise.resolve({ ok: false, local: true });
+    var url = webhookUrl();
+    var q = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'ping=1';
+    return fetchWithTimeout(q, { method: 'GET', redirect: 'follow', cache: 'no-store' }, 9000).then(function (res) {
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      return res.json();
+    }).then(function (d) {
+      state.gas.version = (d && d.version) ? String(d.version) : '';
+      state.gas.supportsAuth = versionAtLeast(state.gas.version, '1.4.0');
+      state.gas.supportsWords = state.gas.supportsAuth;
+      state.gas.wordsApi = !!(d && d.wordsApi);
+      state.gas.codeColumn = (d && d.codeColumn != null) ? !!d.codeColumn : null;
+      return d;
+    }).catch(function (err) {
+      state.gas.error = (err && err.message) || String(err);
+      state.gas.supportsAuth = false;
+      state.gas.supportsWords = false;
+      return null;
+    });
+  }
+  function authRequired() {
+    return STAGE >= 2 || (!!webhookUrl() && !!state.gas.supportsAuth);
+  }
+  function needsCodeInput() {
+    return !!webhookUrl() && (state.gas.supportsAuth || STAGE >= 2);
+  }
+  function syncCodeField() {
+    var f = $('#codeField');
+    if (f) f.hidden = !needsCodeInput();
+    var hint = $('#codeHint');
+    if (hint) {
+      hint.textContent = '선생님께 받은 내 전용 숫자 코드를 입력해 주세요.';
+    }
+  }
+  function hideAuthBlocked() {
+    var el = $('#authBlocked');
+    if (el) { el.hidden = true; el.textContent = ''; }
+  }
+  function showAuthBlocked(message) {
+    var el = $('#authBlocked');
+    if (el) { el.hidden = false; el.textContent = message || '현재 이용할 수 없는 계정이에요. 담당 선생님께 문의해 주세요.'; }
+    debug.events.push({ t: Date.now(), e: 'auth:blocked-ui' });
+  }
+  function getStudentSession() {
+    try {
+      var s = JSON.parse(sessionStorage.getItem(SS.student) || 'null');
+      return (s && typeof s === 'object' && s.name && s.code) ? s : null;
+    } catch (e) { return null; }
+  }
+  function saveStudentSession() {
+    try {
+      sessionStorage.setItem(SS.student, JSON.stringify({ name: state.auth.name, code: state.auth.code, token: state.auth.token || '' }));
+    } catch (e) { /* noop */ }
+  }
+  function clearStudentSession() {
+    ssDel(SS.student);
+    state.studentCode = '';
+  }
+  function restoreStudentSession() {
+    state.auth = { status: 'none', name: '', code: '', token: '', message: '' };
+    var s = getStudentSession();
+    if (!s) return;
+    state.auth = { status: 'ok', name: s.name, code: s.code, token: s.token || '', message: '' };
+    state.studentCode = s.code;
+    state.name = s.name;
+    var ni = $('#nameInput'); if (ni && !ni.value) ni.value = s.name;
+    var ci = $('#codeInput'); if (ci) ci.value = s.code;
+  }
+  var WITHDRAWN_MSG = '현재 이용할 수 없는 계정이에요. 담당 선생님께 문의해 주세요.';
+
+  /** 이름 + 개인 전용코드 인증 (GAS action=auth). 결과 {ok, mode, reason, message} */
+  function doStudentAuth(name, code) {
+    name = String(name || '').trim();
+    code = String(code || '').replace(/\D/g, '');
+    if (!webhookUrl()) { state.auth = { status: 'legacy', name: name, code: '', token: '', message: '' }; return Promise.resolve({ ok: true, mode: 'local' }); }
+    if (!state.gas.supportsAuth) {
+      if (STAGE >= 2) return Promise.resolve({ ok: false, reason: 'no_server', message: '선생님께서 보안 업데이트를 준비 중이에요. 잠시 후 다시 열어 주세요.' });
+      state.auth = { status: 'legacy', name: name, code: '', token: '', message: '' };
+      return Promise.resolve({ ok: true, mode: 'legacy' });
+    }
+    return gasPost({ action: 'auth', name: name, code: code, appVersion: CFG.APP_VERSION || '' }).then(function (res) {
+      if (!res || res.action !== 'auth') {
+        // 예상 밖 응답 — 2단계에서는 절대 통과시키지 않는다
+        if (STAGE >= 2) return { ok: false, reason: 'no_server', message: '선생님께서 보안 업데이트를 준비 중이에요. 잠시 후 다시 열어 주세요.' };
+        state.auth = { status: 'legacy', name: name, code: '', token: '', message: '' };
+        return { ok: true, mode: 'legacy' };
+      }
+      if (res.ok && res.auth) {
+        state.auth = { status: 'ok', name: name, code: code, token: res.token || '', message: '' };
+        state.studentCode = code;
+        saveStudentSession();
+        // 인증 전 공개 경로로 받아 둔 단어 캐시는 버린다 — 인증 후에는 비공개 API(action=words)로만 받는다
+        state.dataCache = {};
+        if (res.assignment) applyAssignment(res.assignment);
+        debug.events.push({ t: Date.now(), e: 'auth:ok', name: name, matches: res.matches || 1 });
+        return { ok: true, mode: 'code', matches: res.matches || 1 };
+      }
+      var reason = res.reason || 'invalid';
+      if (reason === 'withdrawn') {
+        state.auth = { status: 'blocked', name: name, code: '', token: '', message: res.message || WITHDRAWN_MSG };
+        clearStudentSession();
+        debug.events.push({ t: Date.now(), e: 'auth:withdrawn', name: name });
+        return { ok: false, reason: 'withdrawn', message: state.auth.message };
+      }
+      if ((reason === 'no_code' || reason === 'not_found') && STAGE < 2) {
+        // 1단계 전환 중: 전용코드가 아직 없는 학생(또는 구 데이터)만 예전 방식으로 허용
+        state.auth = { status: 'legacy', name: name, code: '', token: '', message: res.message || '' };
+        debug.events.push({ t: Date.now(), e: 'auth:legacy:' + reason, name: name });
+        return { ok: true, mode: 'legacy', reason: reason, notice: res.message || '' };
+      }
+      state.auth = { status: 'none', name: name, code: '', token: '', message: '' };
+      clearStudentSession();
+      debug.events.push({ t: Date.now(), e: 'auth:fail:' + reason, name: name });
+      return { ok: false, reason: reason, message: res.message || '이름 또는 개인 전용코드가 맞지 않아요.' };
+    }).catch(function (err) {
+      var em = (err && err.message) || String(err);
+      debug.events.push({ t: Date.now(), e: 'auth:error', message: em });
+      return { ok: false, reason: 'network', message: '연결에 실패했어요. 인터넷을 확인하고 다시 시도해 주세요. (' + em + ')' };
+    });
+  }
+
+  /** 시작 전 인증 확인 — 통과하면 {ok:true} */
+  function ensureStudentAuth() {
+    readStudentFields();
+    var codeInput = $('#codeInput');
+    var code = codeInput ? String(codeInput.value || '').replace(/\D/g, '') : '';
+    if (codeInput) codeInput.value = code;
+    state.studentCode = code;
+    if (!authRequired()) {
+      if (!state.auth || state.auth.status !== 'legacy' || state.auth.name !== state.name) {
+        state.auth = { status: 'legacy', name: state.name, code: '', token: '', message: '' };
+      }
+      return Promise.resolve({ ok: true, mode: 'legacy' });
+    }
+    if (state.auth.status === 'ok' && state.auth.name === state.name && state.auth.code === code) {
+      return Promise.resolve({ ok: true, mode: 'code' });
+    }
+    if (code.length < 4 || code.length > 6 || !/^\d+$/.test(code)) {
+      return Promise.resolve({ ok: false, reason: 'empty_code', message: '개인 전용코드(숫자 4~6자리)를 입력해 주세요.' });
+    }
+    return doStudentAuth(state.name, code).then(function (r) {
+      if (r.ok && r.mode === 'legacy' && webhookUrl()) {
+        if (r.notice) showToast(r.notice, 3600);
+        // 구버전 GAS(1단계): 예전처럼 이름으로 배정 조회
+        return lookupAssignment(state.name).then(function (d) {
+          if (d && d.ok && d.found && d.assignment) applyAssignment(d.assignment);
+          return r;
+        }).catch(function () { return r; });
+      }
+      return r;
+    });
+  }
+
+  /* ============================================================
      교재 목록 · 데이터 로딩
      ============================================================ */
-  function fetchBooks() {
+  function fetchBooksPublic() {
     return fetch(new URL('data/books.json', location.href).href, { cache: 'no-store' }).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
@@ -177,18 +472,75 @@
       return list;
     });
   }
+  function fetchBooksApi() {
+    return gasPost({ action: 'books', name: (state.auth && state.auth.name) || '', code: (state.auth && state.auth.code) || '' }).then(function (res) {
+      if (!res || !res.ok || !Array.isArray(res.books) || !res.books.length) {
+        throw new Error((res && res.message) || '교재 목록을 불러오지 못했어요.');
+      }
+      return res.books;
+    });
+  }
+  function fetchBooks() {
+    var apiReady = !!(webhookUrl() && state.gas.supportsAuth);
+    if (STAGE >= 2) {
+      if (!apiReady) return Promise.reject(new Error('선생님께서 보안 업데이트를 준비 중이에요. 잠시 후 다시 열어 주세요.'));
+      return fetchBooksApi();
+    }
+    if (apiReady && state.auth.status === 'ok' && state.auth.code) {
+      return fetchBooksApi().catch(function () { return fetchBooksPublic(); });
+    }
+    return fetchBooksPublic().catch(function (err) {
+      if (apiReady) return fetchBooksApi();
+      throw err;
+    });
+  }
 
-  function getBookData(bookId) {
-    if (state.dataCache[bookId]) return Promise.resolve(state.dataCache[bookId]);
+  function fetchBookPublic(bookId) {
     var meta = state.books.find(function (b) { return b.id === bookId; });
-    if (!meta) return Promise.reject(new Error('교재를 찾을 수 없음: ' + bookId));
+    if (!meta || !meta.file) return Promise.reject(new Error('교재를 찾을 수 없음: ' + bookId));
     return fetch(new URL(meta.file, location.href).href).then(function (res) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.json();
     }).then(function (data) {
+      data.id = data.id || bookId;
+      data.source = 'public';
       state.dataCache[bookId] = data;
       return data;
     });
+  }
+
+  function getBookData(bookId) {
+    var auth = state.auth || {};
+    var canUseApi = !!(webhookUrl() && state.gas.supportsWords && auth.status === 'ok' && auth.code);
+    var cached = state.dataCache[bookId];
+    // 인증 후에는 공개 경로로 받아 둔 캐시(source: public)를 쓰지 않는다
+    if (cached && !(canUseApi && cached.source === 'public')) return Promise.resolve(cached);
+    if (canUseApi) {
+      return gasPost({ action: 'words', name: auth.name, code: auth.code, bookId: bookId }).then(function (res) {
+        if (res && res.ok && res.action === 'words' && Array.isArray(res.words)) {
+          var data = { id: bookId, words: res.words, source: 'api' };
+          state.dataCache[bookId] = data;
+          debug.events.push({ t: Date.now(), e: 'words:api', bookId: bookId, count: res.words.length });
+          return data;
+        }
+        if (res && res.reason === 'withdrawn') {
+          state.auth.status = 'blocked';
+          state.auth.message = res.message || WITHDRAWN_MSG;
+          clearStudentSession();
+          showAuthBlocked(state.auth.message);
+          debug.events.push({ t: Date.now(), e: 'words:withdrawn' });
+          var werr = new Error(state.auth.message); werr.authBlocked = true; throw werr;
+        }
+        if (STAGE >= 2) throw new Error((res && res.message) || '단어를 불러올 수 없어요. 담당 선생님께 말씀해 주세요.');
+        return fetchBookPublic(bookId);
+      }).catch(function (err) {
+        if (err && err.authBlocked) throw err;
+        if (STAGE >= 2) throw err;
+        return fetchBookPublic(bookId);
+      });
+    }
+    if (STAGE >= 2) return Promise.reject(new Error('개인 전용코드로 로그인하면 단어를 불러올 수 있어요.'));
+    return fetchBookPublic(bookId);
   }
 
   function populateBookSelect() {
@@ -259,10 +611,23 @@
   }
 
   /* 범위 요약 갱신 — 한 줄로 간단히 (DAY 1~5 · 250단어) + 잠금 카드(배정) 요약 */
+  // 인증(전용코드)이 필요한 교실에서는 로그인 전에 공개 단어 파일을 미리 받지 않는다 (1단계 예외: legacy 입장 학생만 허용)
+  function canLoadWordsNow() {
+    if (STAGE >= 2) return state.auth.status === 'ok';
+    if (webhookUrl() && state.gas.supportsAuth) return state.auth.status === 'ok' || state.auth.status === 'legacy';
+    return true;
+  }
   var summaryToken = 0;
   function refreshRangeSummary() {
     var book = state.book || currentBook();
     if (!book) return;
+    if (!canLoadWordsNow()) {
+      var r1 = $('#rsRange'), r2 = $('#rsCount');
+      if (r1) r1.textContent = '—';
+      if (r2) r2.textContent = needsCodeInput() ? '전용코드 로그인 후' : '로그인 후';
+      renderLockedSummary(null);
+      return;
+    }
     var token = ++summaryToken;
     var rsRange = $('#rsRange'), rsCount = $('#rsCount'), rsSub = $('#rsSub');
     if (rsRange) rsRange.textContent = '…';
@@ -371,6 +736,18 @@
     }
     var mk = state.makeupAllowed;
     if (!mk || state.makeupDoneToday) return;
+    if (authRequired()) {
+      ensureStudentAuth().then(function (r) {
+        if (!r.ok) { showAuthBlocked(r.message || '이름 또는 개인 전용코드가 맞지 않아요.'); return; }
+        startMakeupNow();
+      });
+      return;
+    }
+    startMakeupNow();
+  }
+  function startMakeupNow() {
+    var mk = state.makeupAllowed;
+    if (!mk || state.makeupDoneToday) return;
     var book = currentBook();
     if (!book) { showToast('단어장을 불러오지 못했어요'); return; }
     state.book = book;
@@ -385,6 +762,7 @@
     }).catch(function (err) {
       btn.disabled = false;
       state.makeupRun = null;
+      if (err && err.authBlocked) return;
       showToast(errorMessage(err), 3600);
     });
   }
@@ -432,7 +810,7 @@
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
     var hid = $('#optHideMeaning'); if (hid) hid.checked = state.settings.hideMeaning;
-    var man = $('#optManual'); if (man) man.checked = state.settings.manual;
+    var man = $('#optManual'); if (man) man.checked = isManualActive();
     var snd = $('#optSound'); if (snd) snd.checked = state.settings.sound;
     var vib = $('#optVibrate'); if (vib) vib.checked = state.settings.vibrate;
     var rate = $('#ttsRate'); if (rate) rate.value = String(state.settings.ttsRate);
@@ -445,10 +823,121 @@
   }
 
   function syncManualUI() {
-    var manual = !!state.settings.manual;
+    var manual = isManualActive();
     var panel = $('#manualPanel'); if (panel) panel.hidden = !(manual && state.phase === 'read');
     var live = $('#liveBox'); if (live) live.hidden = manual && state.phase === 'read';
     var micRow = $('#micRow'); if (micRow) micRow.hidden = manual && state.phase === 'read';
+  }
+
+  /* ============================================================
+     🔐 교사용 PIN 잠금 (수동 테스트 모드는 선생님 PIN 세션에서만)
+     - 평문 PIN은 코드에 없다. config.js 의 SHA-256 해시로만 검증.
+     - 인증 세션은 sessionStorage (현재 탭에만) — 탭을 닫으면 자동 잠금.
+     ============================================================ */
+  function teacherTokenExpected() {
+    return TEACHER_PIN_HASH ? ('echo-teacher-v1:' + TEACHER_PIN_HASH.slice(0, 24)) : '';
+  }
+  function isTeacherUnlocked() {
+    if (!TEACHER_PIN_HASH) return false;
+    try { return sessionStorage.getItem(SS.teacher) === teacherTokenExpected(); } catch (e) { return false; }
+  }
+  function isManualActive() {
+    return !!(state.settings.manual && isTeacherUnlocked());
+  }
+  function showPinResult(text, cls) {
+    var el = $('#teacherPinResult');
+    if (!el) return;
+    if (!text) { el.hidden = true; el.textContent = ''; return; }
+    el.hidden = false;
+    el.className = 't-result' + (cls ? ' ' + cls : '');
+    el.textContent = text;
+  }
+  function updateTeacherLockUI() {
+    var unlocked = isTeacherUnlocked();
+    state.teacherUnlocked = unlocked;
+    debug.teacher.unlocked = unlocked;
+    var row = $('#teacherPinRow'); if (row) row.hidden = unlocked;
+    var row2 = $('#teacherUnlockedRow'); if (row2) row2.hidden = !unlocked;
+    var blk = $('#teacherManualBlock'); if (blk) blk.hidden = !unlocked;
+    var hint = $('#teacherLockHint');
+    if (hint) {
+      hint.innerHTML = unlocked
+        ? '잠금 해제됨 — 아래 <b>수동 테스트 모드</b>를 켤 수 있어요. (이 탭에서만 유지 · 탭을 닫으면 자동 잠금)'
+        : '수동 테스트 모드는 <b>선생님 PIN</b>을 입력해야 열려요. (탭을 닫으면 자동으로 다시 잠깁니다)';
+    }
+    var man = $('#optManual'); if (man) man.checked = isManualActive();
+  }
+  function verifyTeacherPin(pin) {
+    pin = String(pin || '').replace(/\D/g, '');
+    if (pin.length < TEACHER_PIN_MIN || pin.length > TEACHER_PIN_MAX) return Promise.resolve(false);
+    var local = function () { return sha256Hex(pin).then(function (h) { return !!TEACHER_PIN_HASH && h === TEACHER_PIN_HASH; }); };
+    // (향후) GAS verifyTeacherPin 주소가 설정되면 서버 검증을 먼저 시도 — 실패/미지원이면 로컬 해시 검증
+    var url = String(CFG.TEACHER_PIN_VERIFY_URL || '').trim();
+    if (url) {
+      return fetchWithTimeout(url, {
+        method: 'POST', redirect: 'follow', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({ action: 'verifyTeacherPin', pin: pin })
+      }, 9000).then(function (r) { return r.json(); }).then(function (d) {
+        if (d && typeof d.verified === 'boolean') return d.verified;
+        if (d && typeof d.ok === 'boolean' && d.ok === false) return false;
+        return local();
+      }).catch(local);
+    }
+    return local();
+  }
+  function tryUnlockTeacher() {
+    var inp = $('#teacherPinInput');
+    var pin = (inp && inp.value ? inp.value : '').replace(/\D/g, '');
+    var now = Date.now();
+    if (debug.teacher.lockedUntil && now < debug.teacher.lockedUntil) {
+      showPinResult('너무 여러 번 틀렸어요. ' + Math.ceil((debug.teacher.lockedUntil - now) / 1000) + '초 뒤에 다시 시도해 주세요.', 'bad');
+      return;
+    }
+    if (pin.length < TEACHER_PIN_MIN || pin.length > TEACHER_PIN_MAX) {
+      showPinResult('PIN 숫자 ' + TEACHER_PIN_MIN + '~' + TEACHER_PIN_MAX + '자리를 입력해 주세요.', 'bad');
+      return;
+    }
+    verifyTeacherPin(pin).then(function (ok) {
+      if (ok) {
+        debug.teacher.attempts = 0; debug.teacher.lockedUntil = 0;
+        debug.teacher.unlockedCount++;
+        ssSet(SS.teacher, teacherTokenExpected());
+        if (inp) inp.value = '';
+        showPinResult('', null);
+        updateTeacherLockUI();
+        syncOptionUI();
+        debug.events.push({ t: Date.now(), e: 'teacher:unlock' });
+        showToast('테스트 모드 잠금을 해제했어요 (이 탭에서만 유지)');
+      } else {
+        debug.teacher.attempts++; debug.teacher.failCount++;
+        debug.events.push({ t: Date.now(), e: 'teacher:unlock-fail' });
+        if (debug.teacher.attempts >= 5) {
+          debug.teacher.lockedUntil = Date.now() + 30000;
+          debug.teacher.attempts = 0;
+          showPinResult('PIN이 5번 틀려 30초 동안 잠시 막아 둘게요.', 'bad');
+        } else {
+          showPinResult('PIN이 맞지 않아요.', 'bad');
+        }
+      }
+    });
+  }
+  function lockTeacher(quiet) {
+    ssDel(SS.teacher);
+    if (state.settings.manual) {
+      state.settings.manual = false;
+      saveSettings();
+      stopMic();
+      stopCallMic();
+      showMicHelp(false);
+      showCallMicHelp(false);
+    }
+    showPinResult('', null);
+    updateTeacherLockUI();
+    syncOptionUI();
+    syncManualUI();
+    if (state.phase === 'call') { syncCallManualUI(); }
+    debug.events.push({ t: Date.now(), e: 'teacher:lock' });
+    if (!quiet) showToast('잠갔어요 — 학생 모드로 돌아갔어요');
   }
 
   function showAutofill(text) {
@@ -497,7 +986,11 @@
       var dn = parseInt(p.get('demo'), 10);
       if (dn >= 1 && dn <= 10) { state.demo = true; state.demoCount = dn > 1 ? dn : 3; }
     }
-    if (p.get('manual') === '1' || p.get('manual') === 'true') state.settings.manual = true;
+    if (p.get('manual') === '1' || p.get('manual') === 'true') {
+      // v1.4.0 : URL 로는 절대 켜지지 않는다 — 교사 PIN 잠금 세션이 있을 때만
+      if (isTeacherUnlocked()) state.settings.manual = true;
+      else debug.events.push({ t: Date.now(), e: 'manual:url-blocked' });
+    }
     if (p.get('mode') === 'strict') state.settings.judgment = 'strict';
     if (p.get('mode') === 'basic') state.settings.judgment = 'basic';
     if (p.get('hide') === '1') state.settings.hideMeaning = true;
@@ -610,6 +1103,8 @@
 
   function tryAutoAssign(name) {
     if (!name || !webhookUrl()) return;
+    // v1.4.0 : GAS v1.4.0 이상(또는 2단계)에서는 이름만으로 배정을 열지 않는다 — action=auth 통과 후에만
+    if (state.gas.supportsAuth || STAGE >= 2) return;
     lookupAssignment(name).then(function (data) {
       if (data && data.ok && data.found && data.assignment) { applyAssignment(data.assignment); return; }
       if (data && data.ok && !data.found && state.locked) {
@@ -761,7 +1256,7 @@
     if (st) st.textContent = text;
     var big = $('#btnBigMic'), bl = $('#bigMicLabel');
     if (big) {
-      big.hidden = !!state.settings.manual;
+      big.hidden = isManualActive();
       big.classList.toggle('listening', kind === 'on');
       big.classList.toggle('off', !rec.wanted && kind !== 'err');
       big.classList.toggle('err', kind === 'err');
@@ -774,7 +1269,7 @@
         : '마이크 준비 중…';
     }
     if (!tg) return;
-    if (state.settings.manual) {
+    if (isManualActive()) {
       tg.hidden = true;
       return;
     }
@@ -793,28 +1288,29 @@
       title = '음성 인식 서버에 연결되지 않아요.';
       items = [
         '<b>인터넷 연결</b>을 확인해 주세요. (와이파이 · 데이터)',
-        '그래도 안 되면 아래 <b>수동 테스트 모드</b>로 흐름을 확인할 수 있어요.'
+        '<b>iPhone은 Safari</b>, PC·안드로이드는 <b>Chrome</b>으로 열어 주세요.',
+        '해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.'
       ];
     } else if (reason === 'unsupported') {
       title = '이 브라우저는 음성 인식을 지원하지 않아요.';
       items = [
         '<b>iPhone은 Safari</b>, PC·안드로이드는 <b>Chrome</b>으로 열어 주세요.',
         '인앱 브라우저(카톡 · 인스타 등)에서는 마이크가 막혀요.',
-        '아래 <b>수동 테스트 모드</b>로 전체 흐름을 바로 확인할 수 있어요.'
+        '해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.'
       ];
     } else if (reason === 'capture') {
       title = '마이크 장치를 찾지 못했어요.';
       items = [
         '기기의 <b>마이크</b>가 연결돼 있는지, 다른 앱이 쓰고 있지 않은지 확인해 주세요.',
         '<b>iPhone은 Safari</b>로 열어야 음성 인식이 돼요. (카톡·인스타 인앱 브라우저 X)',
-        '아래 <b>수동 테스트 모드</b>로 전체 흐름을 바로 확인할 수 있어요.'
+        '해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.'
       ];
     } else {
       title = '마이크를 쓸 수 없어요.';
       items = [
         '주소창의 <b>마이크 권한</b>을 ‘허용’으로 바꿔 주세요.',
         '<b>iPhone은 Safari</b>로 열어야 음성 인식이 돼요. (카톡·인스타 인앱 브라우저 X)',
-        '지금 바로 흐름을 확인하려면 아래 <b>수동 테스트 모드</b>를 켜세요.'
+        '해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.'
       ];
     }
     $('#micHelpTitle').textContent = title;
@@ -846,18 +1342,18 @@
       rec.active = false;
       debug.events.push({ t: Date.now(), e: 'rec:end' });
       // continuous를 무시하고 끊기는 브라우저(모바일 Chrome 간혈·iOS Safari)에서만 안전 재시작
-      if (rec.wanted && state.phase === 'read' && !state.finished && !state.settings.manual) {
+      if (rec.wanted && state.phase === 'read' && !state.finished && !isManualActive()) {
         clearTimeout(rec.restartTimer);
         rec.restartTimer = setTimeout(function () { safeStartRecognizer(); }, 120);
       } else {
-        setMicUI('off', state.settings.manual ? '수동 테스트 모드' : '음성 인식 꺼짐');
+        setMicUI('off', isManualActive() ? '수동 테스트 모드' : '음성 인식 꺼짐');
       }
     };
     return r;
   }
 
   function safeStartRecognizer() {
-    if (!SRClass || !rec.wanted || state.settings.manual) return;
+    if (!SRClass || !rec.wanted || isManualActive()) return;
     if (!rec.recognizer) rec.recognizer = buildRecognizer();
     try {
       rec.recognizer.start();
@@ -868,7 +1364,7 @@
   }
 
   function startMic() {
-    if (state.settings.manual) { setMicUI('off', '수동 테스트 모드'); return; }
+    if (isManualActive()) { setMicUI('off', '수동 테스트 모드'); return; }
     if (!SRClass) {
       setMicUI('err', '음성 인식을 지원하지 않는 브라우저');
       showMicHelp(true, 'unsupported');
@@ -881,7 +1377,7 @@
     safeStartRecognizer();
     // 5초 안에 시작하지 않으면 권한 창을 확인하라고 안내
     micWatchTimer = setTimeout(function () {
-      if (rec.wanted && !rec.active && !state.settings.manual && state.phase === 'read') {
+      if (rec.wanted && !rec.active && !isManualActive() && state.phase === 'read') {
         setMicUI('wait', '마이크 권한 창이 떴는지 확인해 주세요 — 안 보이면 주소창의 마이크 아이콘을 눌러 주세요');
       }
     }, 5000);
@@ -979,6 +1475,12 @@
       absorbRecognitionResults(counter, results, now);
       return;
     }
+    // ③ 무음 안내: 유효/중간 발화가 들어오면 타이머 리셋 + 배너 해제
+    var heardAny = false;
+    for (var q = 0; q < results.length; q++) {
+      if (results[q] && collectAlternatives(results[q]).length) { heardAny = true; break; }
+    }
+    if (heardAny) noteActivity();
     // 5/5 통과 직후 전환 대기(680ms): 완료 순간에 컷을 찍어 두었으므로
     // 이 구간의 발화는 버리지 않고 다음 단어 이벤트에서 새 단어 몫으로 계산된다
     if (state.transitioning || !state.current) return;
@@ -1028,7 +1530,8 @@
      ============================================================ */
   function addStamps(n, source) {
     if (state.phase !== 'read' || state.finished || state.transitioning || !state.current) return;
-    n = Math.min(Math.max(1, n | 0), 5 - state.stamps);
+    var target = state.passTarget || 5;
+    n = Math.min(Math.max(1, n | 0), target - state.stamps);
     if (n <= 0) return;
     state.stamps += n;
     state.totalPass += n;
@@ -1036,23 +1539,111 @@
     updateStamps(true);
     updateProgress();
     flashCard('ok');
-    playDing(state.stamps >= 5 ? 'complete' : 'pass');
+    playDing(state.stamps >= target ? 'complete' : 'pass');
     vibrate(25);
-    if (state.stamps >= 5) {
+    if (state.stamps >= target) {
       state.transitioning = true;
-      // 5/5 통과 순간의 토큰 수를 컷으로 찍는다 — 마이크를 끄지 않고 다음 단어로 넘어간다
+      // 목표 통과 순간의 토큰 수를 컷으로 찍는다 — 마이크를 끄지 않고 다음 단어로 넘어간다
       if (rec.counter) rec.counter.completeWord();
-      var isLast = state.index >= state.session.words.length - 1;
-      if (isLast) stopTimer(); // 마지막 단어 5회 통과하는 순간 타이머 정지
-      setCoach('5회 통과! 다음 단어로 넘어갑니다.', 'ok', '🎉');
+      var inReview = !!state.review.active;
+      // ② 취약 단어 수집 : 본 DAY 에서 오발음이 WEAK_THRESHOLD 이상 난 단어
+      if (!inReview && state.current && state.wordWrong >= WEAK_THRESHOLD) {
+        var already = state.weakWords.some(function (w) { return w.word === state.current.word && w.day === state.current.day; });
+        if (!already) {
+          state.weakWords.push({ word: state.current.word, meaning: state.current.meaning || '', day: state.current.day, num: state.current.num, wrong: state.wordWrong });
+          debug.events.push({ t: Date.now(), e: 'weak:collected', word: state.current.word, wrong: state.wordWrong, day: state.current.day });
+        }
+      }
+      var isLastMain = !inReview && state.index >= state.session.words.length - 1;
+      var isLastReview = inReview && state.review.idx >= state.review.words.length - 1;
+      if (isLastReview || (isLastMain && !state.weakWords.length)) stopTimer(); // 타이머는 복습까지 끝나야 정지
+      setCoach((target === 3 ? '3회' : '5회') + ' 통과! 다음 단어로 넘어갑니다.', 'ok', '🎉');
       setTimeout(function () {
         state.transitioning = false;
-        if (isLast) finishSession();
-        else { state.index++; loadCurrentWord(); }
+        if (inReview) {
+          if (isLastReview) finishSession();
+          else { state.review.idx++; loadCurrentWord(); }
+        } else if (isLastMain) {
+          if (state.weakWords.length) startReviewStage();
+          else finishSession();
+        } else { state.index++; loadCurrentWord(); }
       }, 680);
     } else {
-      setCoach('통과! ' + state.stamps + '/5 — 계속 읽어요.', 'ok', '✅');
+      setCoach('통과! ' + state.stamps + '/' + target + ' — 계속 읽어요.', 'ok', '✅');
     }
+  }
+
+  /* ============================================================
+     ② 취약 단어 자동 복습 (오늘 3번 이상 틀린 단어만 한 번 더 · 단어당 3회 통과)
+     ============================================================ */
+  function startReviewStage() {
+    state.review = { active: true, words: state.weakWords.slice(), idx: 0 };
+    state.passTarget = WEAK_REVIEW_PASSES;
+    debug.events.push({ t: Date.now(), e: 'review:start', count: state.review.words.length });
+    loadCurrentWord();
+    syncReviewUI();
+    var msg = '오늘 3번 이상 틀린 단어 ' + state.review.words.length + '개만 한 번 더 읽어 볼까요? (단어당 ' + WEAK_REVIEW_PASSES + '회 통과)';
+    setCoach(msg, 'info', '🔁');
+    showToast(msg, 3600);
+    noteActivity();
+  }
+
+  function syncReviewUI() {
+    var b = $('#reviewBanner');
+    var on = !!(state.review.active && state.phase === 'read');
+    if (b) {
+      b.hidden = !on;
+      if (on) {
+        var tx = $('#reviewBannerText');
+        if (tx) tx.textContent = '한 번 더 읽어요 (' + state.review.words.length + '개 · 단어당 ' + WEAK_REVIEW_PASSES + '회 통과)';
+      }
+    }
+    var st = $('#stamps');
+    if (st) st.classList.toggle('review', (state.passTarget || 5) === 3);
+  }
+
+  function weakWordsText() {
+    return (state.weakWords || []).map(function (w) { return w.word + '(' + w.wrong + ')'; }).join(', ');
+  }
+
+  /* ============================================================
+     ③ 30초 무음 안내 배너 (음독 중 발화가 30초 이상 없으면 조용히 알림)
+     - 발화/탭/수동 버튼 → 즉시 해제 + 타이머 리셋
+     ============================================================ */
+  var silenceTimerId = null;
+  function silenceHide() {
+    if (!state.silence.shown) return;
+    state.silence.shown = false;
+    var el = $('#silenceBanner');
+    if (el) el.hidden = true;
+  }
+  function noteActivity() {
+    state.silence.lastAt = Date.now();
+    silenceHide();
+  }
+  function silenceTick() {
+    if (state.phase !== 'read' || state.finished) { silenceHide(); return; }
+    if (state.silence.shown) return;
+    var idle = Date.now() - (state.silence.lastAt || 0);
+    if (idle >= state.silence.thresholdMs) {
+      state.silence.shown = true;
+      state.silence.count++;
+      debug.silence.shownCount++;
+      var el = $('#silenceBanner');
+      if (el) el.hidden = false;
+      debug.events.push({ t: Date.now(), e: 'silence:shown', idleMs: idle });
+    }
+  }
+  function startSilenceWatch() {
+    stopSilenceWatch();
+    state.silence.lastAt = Date.now();
+    state.silence.shown = false;
+    var el = $('#silenceBanner'); if (el) el.hidden = true;
+    silenceTimerId = setInterval(silenceTick, 500);
+  }
+  function stopSilenceWatch() {
+    if (silenceTimerId) { clearInterval(silenceTimerId); silenceTimerId = null; }
+    silenceHide();
   }
 
   function onCorrect(source) { addStamps(1, source); }
@@ -1091,7 +1682,7 @@
         setTimeout(function () { el.classList.remove('just'); }, 650);
       }
     });
-    $('#stampCaption').textContent = state.stamps + ' / 5 회 통과';
+    $('#stampCaption').textContent = state.stamps + ' / ' + (state.passTarget || 5) + ' 회 통과';
     updateProgress();
   }
 
@@ -1113,6 +1704,13 @@
 
   function updateProgress() {
     if (!state.session) return;
+    if (state.review && state.review.active) {
+      var rtotal = state.review.words.length || 1;
+      var rfrac = Math.min(1, (state.review.idx + state.stamps / (state.passTarget || WEAK_REVIEW_PASSES)) / rtotal);
+      $('#progressBar').style.width = (rfrac * 100).toFixed(2) + '%';
+      $('#wordProgress').textContent = '복습 ' + (state.review.idx + 1) + ' / ' + rtotal;
+      return;
+    }
     var total = state.session.words.length;
     var frac = total ? Math.min(1, (state.index + state.stamps / 5) / total) : 0;
     $('#progressBar').style.width = (frac * 100).toFixed(2) + '%';
@@ -1122,6 +1720,17 @@
   /* 다음 단어로 넘기기 (작은 보조 버튼) — 마지막 단어는 5회 통과로 마무리 */
   function onNextWordClick() {
     if (state.phase !== 'read' || state.finished || state.transitioning || !state.session) return;
+    if (state.review && state.review.active) {
+      if (state.review.idx >= state.review.words.length - 1) {
+        showToast('마지막 복습 단어예요. ' + WEAK_REVIEW_PASSES + '회 통과하면 완료돼요.');
+        return;
+      }
+      if (rec.counter) rec.counter.completeWord();
+      state.review.idx++;
+      loadCurrentWord();
+      debug.events.push({ t: Date.now(), e: 'review:skip', index: state.review.idx });
+      return;
+    }
     if (state.index >= state.session.words.length - 1) {
       showToast('마지막 단어예요. 5회 통과하면 완료돼요.');
       return;
@@ -1142,7 +1751,9 @@
   }
 
   function loadCurrentWord() {
-    var w = state.session.words[state.index];
+    var inReview = !!(state.review && state.review.active);
+    var w = inReview ? state.review.words[state.review.idx] : state.session.words[state.index];
+    var target = state.passTarget || 5;
     state.current = w;
     state.stamps = 0;
     state.wordWrong = 0;
@@ -1151,7 +1762,9 @@
     var ctr = ensureCounter();
     if (ctr) ctr.beginWord(w.word, state.settings.judgment);
     var dc = $('#dayChip'); if (dc) dc.textContent = 'DAY ' + w.day;
-    $('#wordMeta').textContent = 'DAY ' + w.day + ' · ' + dayIndexInSession(w) + '번째 단어';
+    $('#wordMeta').textContent = inReview
+      ? ('취약 단어 복습 · ' + (state.review.idx + 1) + '번째 · 오발음 ' + w.wrong + '회')
+      : ('DAY ' + w.day + ' · ' + dayIndexInSession(w) + '번째 단어');
 
     var wt = $('#wordText');
     wt.textContent = w.word;
@@ -1172,17 +1785,23 @@
     }
     mt.classList.toggle('is-hidden', !!state.settings.hideMeaning);
 
-    $$('#stamps .stamp').forEach(function (el) { el.classList.remove('filled', 'just'); });
-    $('#stampCaption').textContent = '0 / 5 회 통과';
+    $$('#stamps .stamp').forEach(function (el, i) {
+      el.classList.remove('filled', 'just');
+      el.hidden = (i + 1) > target;
+    });
+    var st = $('#stamps'); if (st) st.classList.toggle('review', target === 3);
+    $('#stampCaption').textContent = '0 / ' + target + ' 회 통과';
     updateWrongCaption();
     showHeard('', 'empty');
     setSpeaking(false);
     setCoach('단어를 보고 영어로 따라 읽어 보세요.', '', '🎤');
     updateProgress();
-    if (state.settings.manual) {
+    if (isManualActive()) {
       setCoach('수동 테스트 모드 — 아래 ‘테스트 통과’로 1회씩 세어 보세요.', 'info', '🧪');
     }
-    debug.events.push({ t: Date.now(), e: 'word', index: state.index, word: w.word, day: w.day });
+    if (inReview) setCoach('취약 단어 복습 — 한 번 더 또박또박 읽고 ' + target + '회 통과해요.', 'info', '🔁');
+    debug.events.push({ t: Date.now(), e: 'word', index: inReview ? state.review.idx : state.index, word: w.word, day: w.day, review: inReview });
+    noteActivity();
   }
 
   /* ============================================================
@@ -1347,6 +1966,30 @@
       $('#nameInput').focus();
       return;
     }
+    hideAuthBlocked();
+    var btn = $('#btnStart');
+    var span = btn.querySelector('span');
+    var old = span ? span.textContent : '시작하기';
+    if (authRequired()) {
+      btn.disabled = true;
+      if (span) span.textContent = '확인 중…';
+      ensureStudentAuth().then(function (r) {
+        btn.disabled = false;
+        if (span) span.textContent = old;
+        if (!r.ok) {
+          showAuthBlocked(r.message || '이름 또는 개인 전용코드가 맞지 않아요.');
+          if (r.reason === 'empty_code') { var ci = $('#codeInput'); if (ci) ci.focus(); }
+          return;
+        }
+        startWithBook();
+      });
+      return;
+    }
+    startWithBook();
+  }
+
+  function startWithBook() {
+    readStudentFields();
     var book = currentBook();
     if (!book) { showToast('단어장을 선택해 주세요'); return; }
     state.book = book;
@@ -1364,6 +2007,7 @@
       runStart(data);
     }).catch(function (err) {
       btn.disabled = false; span.textContent = old;
+      if (err && err.authBlocked) return;
       showToast(errorMessage(err), 3600);
       $('#bookHint').textContent = errorMessage(err);
       $('#bookHint').classList.add('err');
@@ -1376,12 +2020,17 @@
     if (!session.words.length) { showToast('이 범위에 단어가 없어요'); return; }
     session.isMakeup = !!mk;
     session.targetDate = mk ? mk.date : '';
+    session.source = data.source || 'public';
     state.session = session;
     state.book = state.books.find(function (b) { return b.id === state.book.id; }) || state.book;
     state.bookData = data;
     state.index = 0; state.stamps = 0; state.wordWrong = 0;
     state.totalWrong = 0; state.totalPass = 0; state.totalAttempts = 0;
     state.finished = false; state.transitioning = false; state.lastRecord = null;
+    // v1.4.0: 취약 단어 복습 초기화
+    state.weakWords = [];
+    state.review = { active: false, words: [], idx: 0 };
+    state.passTarget = 5;
     debug.attempts = []; debug.events = [];
     // 연속 인식 카운터 새 세션으로 초기화 (마이크는 DAY가 끝날 때까지 계속 켜 둔다)
     ensureCounter().reset();
@@ -1393,8 +2042,10 @@
     setScreen('read');
     syncManualUI();
     loadCurrentWord();
+    syncReviewUI();
+    startSilenceWatch();
     startTimer();
-    if (state.settings.manual) {
+    if (isManualActive()) {
       stopMic();
       setMicUI('off', '수동 테스트 모드');
       showMicHelp(false);
@@ -1447,13 +2098,19 @@
       totalWrong: state.totalWrong,
       attempts: state.totalAttempts,
       judgment: state.settings.judgment,
-      manual: !!state.settings.manual,
+      manual: isManualActive(),
       callScore: '',
       status: '음독완료',
       retries: 0,
       sent: false,
       sentAt: null,
       sendError: null,
+      // v1.4.0
+      weakWords: weakWordsText(),
+      weakCount: (state.weakWords || []).length,
+      reviewDone: !!(state.review && state.review.active),
+      callTabLeaves: 0,
+      authMode: (state.auth && state.auth.status) || '',
       line: E.resultLine(recDate, session.rangeLabel, state.elapsedMs)
     };
     r.note = buildNote(r);
@@ -1466,10 +2123,12 @@
     state.finished = true;
     stopTimer();
     stopMic();
+    stopSilenceWatch();
     setSpeaking(false);
     var d = new Date();
     state.finishedAt = d;
     var record = buildRecord(d);
+    syncReviewUI();
     state.lastRecord = record;
     initCallForRecord(record);
     upsertRecord(record);
@@ -1569,6 +2228,13 @@
       manual: r.manual,
       judgment: r.judgment,
       line: r.line,
+      // v1.4.0 : 취약 단어 · 확인 콜 이탈 · 개인 전용코드 인증
+      action: 'record',
+      code: state.studentCode || (state.auth && state.auth.code) || '',
+      weakWords: r.weakWords || '',
+      reviewDone: !!r.reviewDone,
+      callTabLeaves: r.callTabLeaves || 0,
+      authMode: r.authMode || (state.auth && state.auth.status) || '',
       appVersion: CFG.APP_VERSION || '',
       ts: new Date().toISOString()
     };
@@ -1597,7 +2263,14 @@
           record.row = data && data.row;
         } else {
           record.sent = false;
-          record.sendError = (data && data.error) || ('HTTP ' + res.status);
+          record.sendError = (data && (data.error || data.message)) || ('HTTP ' + res.status);
+          if (data && data.reason === 'withdrawn') {
+            state.auth.status = 'blocked';
+            state.auth.message = data.message || WITHDRAWN_MSG;
+            clearStudentSession();
+            showAuthBlocked(state.auth.message);
+            debug.events.push({ t: Date.now(), e: 'record:withdrawn' });
+          }
         }
         upsertRecord(record);
         if (state.lastRecord && state.lastRecord.id === record.id) renderSaveCard(record);
@@ -1747,9 +2420,30 @@
     fbTimer: null,
     qTimer: null,
     isMakeup: false,
-    targetDate: ''
+    targetDate: '',
+    tabLeaves: 0,            // 확인 콜 진행 중 다른 앱으로 나간 횟수 (visibilitychange hidden / blur)
+    tabLeaveEvents: []
   };
   state.call = call;
+
+  /* ③ 확인 콜 꼼수 방지 — 진행 중 탭 숨김/포커스 이탈 횟수 기록 */
+  function callNoteLeave(type) {
+    if (state.phase !== 'call' || !call.active || call.result) return;
+    var now = Date.now();
+    var evs = call.tabLeaveEvents || (call.tabLeaveEvents = []);
+    var last = evs[evs.length - 1];
+    // 모바일에서 앱 전환 시 blur 와 visibilitychange(hidden) 가 잇달아 오는 것은 1회로 묶는다
+    if (last && (now - last.at) < 1200) {
+      if (last.types.indexOf(type) === -1) last.types.push(type);
+      last.at = now;
+    } else {
+      evs.push({ types: [type], at: now });
+      call.tabLeaves = evs.length;
+      debug.callLeaves.push({ t: now, type: type, total: call.tabLeaves });
+      debug.events.push({ t: now, e: 'call:tab-leave', type: type, total: call.tabLeaves });
+    }
+    saveCallState();
+  }
 
   var callRec = { rec: null, wanted: false, active: false, restartTimer: null, errors: 0 };
   var callClockId = null;
@@ -1802,6 +2496,8 @@
       pool: call.pool.slice(0, 500).map(packWord),
       attemptState: attemptState,
       meta: call.meta,
+      tabLeaves: call.tabLeaves || 0,
+      tabLeaveEvents: (call.tabLeaveEvents || []).slice(-30),
       updatedAt: Date.now()
     });
   }
@@ -1821,6 +2517,8 @@
     call.callDuration = s.callDuration || '';
     call.pool = Array.isArray(s.pool) ? s.pool.map(unpackWord) : [];
     call.meta = s.meta || null;
+    call.tabLeaves = Number(s.tabLeaves) || 0;
+    call.tabLeaveEvents = Array.isArray(s.tabLeaveEvents) ? s.tabLeaveEvents : [];
     call.passed = [];
     call.wrongCount = 0; call.attempts = 0; call.passedCount = 0;
     call.queue = []; call.current = null;
@@ -1854,6 +2552,7 @@
     call.queue = []; call.current = null;
     call.passedCount = 0; call.wrongCount = 0; call.attempts = 0; call.passed = [];
     call.startedAt = 0; call.deadlineAt = 0; call.waitUntil = 0; call.callScore = 0; call.callDuration = '';
+    call.tabLeaves = 0; call.tabLeaveEvents = [];
     call.meta = {
       book: record.book, version: record.version, range: record.range, duration: record.duration,
       line: record.line, school: record.school, grade: record.grade, teacher: record.teacher,
@@ -1861,7 +2560,8 @@
       isMakeup: !!record.isMakeup, targetDate: record.targetDate || '',
       startDay: record.startDay, endDay: record.endDay, days: record.days, demo: record.demo,
       wordCount: record.wordCount, stampsTotal: record.stampsTotal, totalWrong: record.totalWrong,
-      attempts: record.attempts, judgment: record.judgment, manual: record.manual, elapsedMs: record.elapsedMs
+      attempts: record.attempts, judgment: record.judgment, manual: record.manual, elapsedMs: record.elapsedMs,
+      weakWords: record.weakWords || '', reviewDone: !!record.reviewDone
     };
   }
 
@@ -1948,8 +2648,9 @@
       demo: !!m.demo, duration: m.duration || '', elapsedMs: m.elapsedMs || 0,
       wordCount: m.wordCount || (call.pool ? call.pool.length : 0), stampsTotal: m.stampsTotal || 0,
       totalWrong: m.totalWrong || 0, attempts: m.attempts || 0, judgment: m.judgment || state.settings.judgment,
-      manual: (m.manual != null) ? !!m.manual : !!state.settings.manual,
+      manual: (m.manual != null) ? !!m.manual : isManualActive(),
       callScore: '', status: '음독완료', retries: 0, sent: false, sentAt: null, sendError: null,
+      weakWords: m.weakWords || '', reviewDone: !!m.reviewDone, callTabLeaves: call.tabLeaves || 0,
       line: m.line || (call.date + ' ' + (call.range || '')), note: m.baseNote || ''
     };
     rec.baseNote = m.baseNote || '';
@@ -1965,6 +2666,7 @@
     if (call.result === '통과') parts.push('확인 콜 ' + call.attempt + '회차 통과 (' + (call.callDuration || '') + ', 시도 ' + call.attempts + '회)');
     else if (call.result === '재도전') parts.push('확인 콜 ' + call.attempt + '회차 시간 초과 · ' + call.callScore + '/' + t + ' 통과');
     else if (call.result === '불통과') parts.push('확인 콜 ' + CALL_CFG.maxAttempts + '회차 불통과 (' + call.callScore + '/' + t + ')');
+    if ((call.tabLeaves || 0) > 0) parts.push('다른 앱 이탈 ' + call.tabLeaves + '회');
     return parts.join(' · ');
   }
 
@@ -1976,6 +2678,7 @@
     rec.callAttempt = call.attempt;
     rec.callTarget = call.targetCount;
     rec.callDuration = call.callDuration || '';
+    rec.callTabLeaves = call.tabLeaves || 0;
     rec.note = buildCallNote(rec);
     return rec;
   }
@@ -2159,7 +2862,7 @@
     if (!dot) return;
     dot.className = 'mic-dot' + (kind === 'on' ? ' on' : kind === 'err' ? ' err' : '');
     st.textContent = text;
-    tg.hidden = !!state.settings.manual;
+    tg.hidden = isManualActive();
     if (kind === 'on') tg.textContent = '음성 인식 끄기';
     else if (callRec.wanted) tg.textContent = '음성 인식 끄기';
     else tg.textContent = '음성 인식 켜기';
@@ -2174,28 +2877,29 @@
       title = '음성 인식 서버에 연결되지 않아요.';
       items = [
         '<b>인터넷 연결</b>을 확인해 주세요. (와이파이 · 데이터)',
-        '그래도 안 되면 아래 <b>수동 테스트 모드</b>로 흐름을 확인할 수 있어요.'
+        '<b>iPhone은 Safari</b>, PC·안드로이드는 <b>Chrome</b>으로 열어 주세요.',
+        '해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.'
       ];
     } else if (reason === 'unsupported') {
       title = '이 브라우저는 음성 인식을 지원하지 않아요.';
       items = [
         '<b>iPhone은 Safari</b>, PC·안드로이드는 <b>Chrome</b>으로 열어 주세요.',
         '인앱 브라우저(카톡 · 인스타 등)에서는 마이크가 막혀요.',
-        '아래 <b>수동 테스트 모드</b>로 전체 흐름을 바로 확인할 수 있어요.'
+        '해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.'
       ];
     } else if (reason === 'capture') {
       title = '마이크 장치를 찾지 못했어요.';
       items = [
         '기기의 <b>마이크</b>가 연결돼 있는지, 다른 앱이 쓰고 있지 않은지 확인해 주세요.',
-        '<b>iPhone은 Safari</b>로 열어야 음성 인식이 돼요.',
-        '아래 <b>수동 테스트 모드</b>로 전체 흐름을 바로 확인할 수 있어요.'
+        '<b>iPhone은 Safari</b>로 열어야 음성 인식이 돼요. (카톡·인스타 인앱 브라우저 X)',
+        '해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.'
       ];
     } else {
       title = '마이크를 쓸 수 없어요.';
       items = [
         '주소창의 <b>마이크 권한</b>을 ‘허용’으로 바꿔 주세요.',
         '<b>iPhone은 Safari</b>로 열어야 음성 인식이 돼요. (카톡·인스타 인앱 브라우저 X)',
-        '지금 바로 흐름을 확인하려면 아래 <b>수동 테스트 모드</b>를 켜세요.'
+        '해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.'
       ];
     }
     $('#callMicHelpTitle').textContent = title;
@@ -2203,7 +2907,7 @@
   }
 
   function syncCallManualUI() {
-    var manual = !!state.settings.manual;
+    var manual = isManualActive();
     $('#callManualPanel').hidden = !manual;
     $('#btnCallSkipWait').hidden = !manual;
     var tg = $('#btnCallMicToggle');
@@ -2294,18 +2998,18 @@
     r.onend = function () {
       callRec.active = false;
       debug.events.push({ t: Date.now(), e: 'call-rec:end' });
-      if (callRec.wanted && call.screen && call.active && call.subphase === 'listening' && !state.settings.manual) {
+      if (callRec.wanted && call.screen && call.active && call.subphase === 'listening' && !isManualActive()) {
         clearTimeout(callRec.restartTimer);
         callRec.restartTimer = setTimeout(function () { safeStartCallRecognizer(); }, 160);
       } else if (call.screen) {
-        setCallMicUI('off', state.settings.manual ? '수동 테스트 모드' : '음성 인식 꺼짐');
+        setCallMicUI('off', isManualActive() ? '수동 테스트 모드' : '음성 인식 꺼짐');
       }
     };
     return r;
   }
 
   function safeStartCallRecognizer() {
-    if (!SRClass || !callRec.wanted || state.settings.manual) return;
+    if (!SRClass || !callRec.wanted || isManualActive()) return;
     if (!call.screen || !call.active || call.subphase !== 'listening') return;
     if (!callRec.rec) callRec.rec = buildCallRecognizer();
     try {
@@ -2546,8 +3250,8 @@
   function beginCallListening() {
     if (!call.screen || !call.active || call.result) return;
     call.subphase = 'listening';
-    $('#callQState').textContent = state.settings.manual ? '수동 테스트' : '듣는 중…';
-    if (state.settings.manual) {
+    $('#callQState').textContent = isManualActive() ? '수동 테스트' : '듣는 중…';
+    if (isManualActive()) {
       setCallMicUI('off', '수동 테스트 모드 — 아래 버튼으로 판정');
       return;
     }
@@ -2602,7 +3306,7 @@
   }
 
   function skipCallWait() {
-    if (call.result !== '재도전' || !state.settings.manual) return;
+    if (call.result !== '재도전' || !isManualActive()) return;
     call.waitUntil = 0;
     saveCallState();
     updateWaitCardUI(0);
@@ -2863,7 +3567,8 @@
     var url = webhookUrl();
     if (url) {
       el.className = 't-status ok';
-      el.textContent = '구글시트 연동됨 — 완료 기록이 [에코] 기록원본으로 전송돼요.';
+      el.textContent = '구글시트 연동됨 — 완료 기록이 [에코] 기록원본으로 전송돼요.' +
+        (state.gas && state.gas.version ? (' (GAS v' + state.gas.version + (state.gas.supportsAuth ? ' · 전용코드 로그인' : ' · 구버전') + ')') : '');
       $('#btnPingWebhook').disabled = false;
       $('#btnTestWebhook').disabled = false;
     } else {
@@ -2934,7 +3639,7 @@
      이벤트 연결
      ============================================================ */
   function toggleMicFromUI() {
-    if (state.settings.manual) return;
+    if (isManualActive()) return;
     if (rec.wanted) {
       stopMic();
       setMicUI('off', '마이크 꺼짐 — 다시 누르면 켜져요');
@@ -2949,6 +3654,17 @@
     $('#btnTeacher').addEventListener('click', function () { openTeacher(); });
     $('#btnCloseTeacher').addEventListener('click', function () { closeOverlay('#teacherOverlay'); });
     $('#btnClosePreview').addEventListener('click', function () { closeOverlay('#previewOverlay'); });
+
+    // 🔐 교사용 PIN 잠금 해제 / 잠금 (수동 테스트 모드)
+    $('#btnTeacherUnlock').addEventListener('click', tryUnlockTeacher);
+    $('#btnTeacherLock').addEventListener('click', function () { lockTeacher(false); });
+    $('#teacherPinInput').addEventListener('input', function () { this.value = String(this.value || '').replace(/\D/g, '').slice(0, TEACHER_PIN_MAX); });
+    $('#teacherPinInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); tryUnlockTeacher(); } });
+    // 개인 전용코드: 숫자만
+    if ($('#codeInput')) $('#codeInput').addEventListener('input', function () { this.value = String(this.value || '').replace(/\D/g, '').slice(0, 6); });
+    // ③ 무음 안내: 음독 화면 탭 → 배너 해제 + 타이머 리셋
+    var sread = $('#screen-read');
+    if (sread) sread.addEventListener('pointerdown', function () { if (state.phase === 'read') noteActivity(); });
 
     // 설정 화면
     $('#nameInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); onStartClick(); } });
@@ -2984,7 +3700,10 @@
       saveSettings(); syncOptionUI();
     });
     $('#optHideMeaning').addEventListener('change', function () { state.settings.hideMeaning = this.checked; saveSettings(); syncOptionUI(); });
-    $('#optManual').addEventListener('change', function () { setManual(this.checked); });
+    $('#optManual').addEventListener('change', function () {
+      if (this.checked && !isTeacherUnlocked()) { this.checked = false; setManual(false); return; }
+      setManual(this.checked);
+    });
     $('#optSound').addEventListener('change', function () { state.settings.sound = this.checked; saveSettings(); });
     $('#optVibrate').addEventListener('change', function () { state.settings.vibrate = this.checked; saveSettings(); });
     $('#ttsRate').addEventListener('input', function () { state.settings.ttsRate = Number(this.value); saveSettings(); syncOptionUI(); });
@@ -3010,19 +3729,18 @@
     $('#btnNextWord').addEventListener('click', onNextWordClick);
     $('#btnBigMic').addEventListener('click', toggleMicFromUI);
     $('#btnMicToggle').addEventListener('click', toggleMicFromUI);
-    $('#btnEnableManualFromHelp').addEventListener('click', function () {
-      setManual(true);
-      showMicHelp(false);
-    });
+    // v1.4.0: 안내창의 '수동 테스트 모드 켜기' 버튼은 제거 — 수동 패널은 PIN 잠금 해제 시에만 보이고 작동한다
     $('#btnManualPass').addEventListener('click', function () {
-      if (state.phase !== 'read' || state.finished || state.transitioning) return;
+      if (!isManualActive() || state.phase !== 'read' || state.finished || state.transitioning) return;
       state.totalAttempts++;
+      noteActivity();
       showHeard(state.current.word + '  (수동 통과)');
       onCorrect('manual');
     });
     $('#btnManualWrong').addEventListener('click', function () {
-      if (state.phase !== 'read' || state.finished || state.transitioning) return;
+      if (!isManualActive() || state.phase !== 'read' || state.finished || state.transitioning) return;
       state.totalAttempts++;
+      noteActivity();
       showHeard('(수동 오답)', 'live');
       onWrong('manual');
     });
@@ -3049,7 +3767,7 @@
     $('#btnCallSkip').addEventListener('click', onCallSkipClick);
     $('#btnCallReplay').addEventListener('click', replayCallQuestion);
     $('#btnCallMicToggle').addEventListener('click', function () {
-      if (state.settings.manual) return;
+      if (isManualActive()) return;
       if (callRec.wanted) {
         stopCallMic();
         setCallMicUI('off', '음성 인식 꺼짐 — 아래 버튼으로 다시 켜요');
@@ -3058,24 +3776,20 @@
         beginCallListening();
       }
     });
-    $('#btnCallEnableManual').addEventListener('click', function () {
-      setManual(true);
-      showCallMicHelp(false);
-    });
     $('#btnCallManualPass').addEventListener('click', function () {
-      if (state.phase !== 'call' || !call.active || call.result || call.subphase === 'feedback') return;
+      if (!isManualActive() || state.phase !== 'call' || !call.active || call.result || call.subphase === 'feedback') return;
       call.attempts++;
       showCallHeard((call.current ? call.current.word : '') + '  (수동 정답)');
       onCallPass('manual');
     });
     $('#btnCallManualWrong').addEventListener('click', function () {
-      if (state.phase !== 'call' || !call.active || call.result || call.subphase === 'feedback') return;
+      if (!isManualActive() || state.phase !== 'call' || !call.active || call.result || call.subphase === 'feedback') return;
       call.attempts++;
       showCallHeard('(수동 오답)', 'live');
       onCallWrong('manual', 'wrong');
     });
     $('#btnCallManualEnd').addEventListener('click', function () {
-      if (state.phase !== 'call' || !call.active || call.result) return;
+      if (!isManualActive() || state.phase !== 'call' || !call.active || call.result) return;
       onCallTimeout(true);
     });
     $('#btnCallResend').addEventListener('click', function () {
@@ -3116,16 +3830,20 @@
       else if (!$('#teacherOverlay').hidden) closeOverlay('#teacherOverlay');
     });
 
+    // ③ 확인 콜 진행 중 다른 앱/탭으로 이탈 → 횟수 기록
+    window.addEventListener('blur', function () { callNoteLeave('blur'); });
+
     // 탭을 떠나면 발음 재생 정지 · 돌아오면 음독/확인 콜 중일 때 화면 잠금 재요청
     document.addEventListener('visibilitychange', function () {
       if (document.hidden) {
+        callNoteLeave('hidden');
         try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) { /* noop */ }
         setSpeaking(false);
         if (rec.speaking) { rec.ttsSeq++; rec.speaking = false; rec.ignoreUntil = Date.now() + 350; }
         return;
       }
       syncWakeLock();
-      if (rec.wanted && state.phase === 'read' && !state.finished && !state.settings.manual && !rec.active) {
+      if (rec.wanted && state.phase === 'read' && !state.finished && !isManualActive() && !rec.active) {
         clearTimeout(rec.restartTimer);
         rec.restartTimer = setTimeout(function () { safeStartRecognizer(); }, 120);
       }
@@ -3133,7 +3851,17 @@
   }
 
   function setManual(on) {
-    state.settings.manual = !!on;
+    on = !!on;
+    if (on && !isTeacherUnlocked()) {
+      // 🔐 교사 PIN 잠금 세션 없이는 절대 켜지지 않는다
+      state.settings.manual = false;
+      var om = $('#optManual'); if (om) om.checked = false;
+      debug.events.push({ t: Date.now(), e: 'manual:denied' });
+      showToast('수동 테스트 모드는 선생님 PIN 잠금 해제 후에만 켤 수 있어요');
+      syncOptionUI();
+      return;
+    }
+    state.settings.manual = on;
     saveSettings();
     syncOptionUI();
     if (state.phase === 'call') {
@@ -3166,18 +3894,24 @@
   function leaveReading() {
     stopTimer();
     stopMic();
+    stopSilenceWatch();
     releaseWakeLock();
     setSpeaking(false);
     state.finished = false;
     state.transitioning = false;
     state.current = null;
     state.phase = 'setup';
+    state.review = { active: false, words: [], idx: 0 };
+    state.passTarget = 5;
     syncManualUI();
+    syncReviewUI();
   }
 
   function openTeacher() {
     renderWebhookStatus();
     applyLockUI();
+    updateTeacherLockUI();
+    syncOptionUI();
     openOverlay('#teacherOverlay', '#btnCloseTeacher');
   }
 
@@ -3186,8 +3920,13 @@
      ============================================================ */
   function boot() {
     loadSettings();
+    state.teacherUnlocked = isTeacherUnlocked();
+    debug.teacher.unlocked = state.teacherUnlocked;
+    restoreStudentSession();
     bindEvents();
     syncOptionUI();
+    updateTeacherLockUI();
+    syncCodeField();
     var mkSaved = lsGet(LS.makeup, null);
     if (mkSaved && mkSaved.savedOn === todayISO()) state.makeupDoneToday = true;
     applyLockUI();
@@ -3196,6 +3935,21 @@
       try { window.speechSynthesis.getVoices(); window.speechSynthesis.onvoiceschanged = loadVoices; } catch (e) { /* noop */ }
     }
 
+    // v1.4.0 : GAS 버전 확인(?ping=1) 후에만 action=auth/words 를 사용한다 (구버전 GAS에 action 요청 금지)
+    gasPing().then(function () {
+      state.gas.checked = true;
+      syncCodeField();
+      var sa = getStudentSession();
+      if (state.gas.supportsAuth && sa && sa.code) {
+        // 탭 세션 복원 — 다시 한 번 서버 검증(그 사이 퇴원 처리됐으면 즉시 차단)
+        return doStudentAuth(sa.name, sa.code).then(function (r) {
+          if (!r.ok && r.reason === 'withdrawn') showAuthBlocked(r.message);
+        });
+      }
+    }).then(startBooks);
+  }
+
+  function startBooks() {
     fetchBooks().then(function (books) {
       state.books = books;
       loadLast();
@@ -3205,6 +3959,7 @@
       syncDemoButton();
 
       var info = applyUrlParams();
+      if (!isTeacherUnlocked()) state.settings.manual = false;   // URL direct 조작 방어 (이중 확인)
       syncOptionUI();
       syncDaysSeg();
       syncDemoButton();

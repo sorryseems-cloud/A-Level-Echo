@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="assets/echo-logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<link rel="stylesheet" href="css/style.css?v=1.3.0">
+<link rel="stylesheet" href="css/style.css?v=1.4.0">
 </head>
 <body class="in-setup">
 <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -66,6 +66,14 @@
         <label for="nameInput">이름</label>
         <input id="nameInput" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="예: 홍길동" maxlength="20">
       </div>
+
+      <!-- 개인 전용코드 (v1.4.0 · GAS v1.4.0이 배포된 교실에서 표시) -->
+      <div class="field" id="codeField" hidden>
+        <label for="codeInput">개인 전용코드</label>
+        <input id="codeInput" type="password" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="숫자 4~6자리" maxlength="6">
+        <p class="hint" id="codeHint">선생님께 받은 내 전용 숫자 코드를 입력해 주세요.</p>
+      </div>
+      <p class="auth-blocked" id="authBlocked" hidden role="alert"></p>
 
       <!-- 🔒 담임선생님 배정 (기본 · 학생은 수정 불가) -->
       <div class="assign-locked" id="assignLocked" aria-label="담임선생님 배정">
@@ -139,6 +147,14 @@
   <section id="screen-read" class="screen" aria-labelledby="readHead" hidden>
     <h2 id="readHead" class="sr-only">음독 진행</h2>
 
+    <div class="silence-banner" id="silenceBanner" hidden role="status">
+      <span aria-hidden="true">👀</span> <span>조용하네요, 계속 읽고 있나요?</span>
+    </div>
+    <div class="review-banner" id="reviewBanner" hidden>
+      <b>🔁 오늘 3번 이상 틀린 단어 복습</b>
+      <span id="reviewBannerText">한 번 더 읽어요 (3회 통과)</span>
+    </div>
+
     <div class="read-top">
       <button type="button" class="text-btn" id="btnBackSetup">
         <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -209,9 +225,8 @@
       <ul id="micHelpList">
         <li>주소창의 <b>마이크 권한</b>을 ‘허용’으로 바꿔 주세요.</li>
         <li><b>iPhone은 Safari</b>로 열어야 음성 인식이 돼요. (카톡·인스타 인앱 브라우저 X)</li>
-        <li>지금 바로 흐름을 확인하려면 아래 <b>수동 테스트 모드</b>를 켜세요.</li>
+        <li>해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.</li>
       </ul>
-      <button type="button" class="mini-btn" id="btnEnableManualFromHelp">수동 테스트 모드 켜기</button>
     </div>
 
     <div class="manual-panel" id="manualPanel" hidden>
@@ -342,13 +357,17 @@
 
       <div class="mic-help" id="callMicHelp" hidden>
         <strong id="callMicHelpTitle">마이크를 쓸 수 없어요.</strong>
-        <ul id="callMicHelpList"></ul>
-        <button type="button" class="mini-btn" id="btnCallEnableManual">수동 테스트 모드 켜기</button>
+        <ul id="callMicHelpList">
+          <li>주소창의 <b>마이크 권한</b>을 ‘허용’으로 바꿔 주세요.</li>
+          <li><b>iPhone은 Safari</b>로 열어야 음성 인식이 돼요. (카톡·인스타 인앱 브라우저 X)</li>
+          <li>해결 안 되면 <b>담당 선생님</b>께 말씀해 주세요.</li>
+        </ul>
       </div>
 
       <div class="call-actions">
         <button type="button" class="secondary-btn call-skip-btn" id="btnCallSkip">건너뛰기</button>
       </div>
+      <p class="call-fair-note" id="callFairNote">진행 중 다른 앱으로 이동하면 기록돼요</p>
 
       <div class="manual-panel call-manual" id="callManualPanel" hidden>
         <span class="manual-tag">수동 테스트 모드</span>
@@ -435,6 +454,22 @@
     </div>
     <div class="sheet-body">
 
+      <div class="t-block" id="teacherLockBlock">
+        <h3>선생님 테스트 모드 잠금 🔐</h3>
+        <p class="hint" id="teacherLockHint">수동 테스트 모드는 <b>선생님 PIN</b>을 입력해야 열려요. (탭을 닫으면 자동으로 다시 잠깁니다)</p>
+        <div class="t-inline" id="teacherPinRow">
+          <input type="password" id="teacherPinInput" inputmode="numeric" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="6" placeholder="PIN 숫자 4~6자리" aria-label="선생님 PIN">
+          <button type="button" class="mini-btn" id="btnTeacherUnlock">잠금 해제</button>
+        </div>
+        <p class="t-result" id="teacherPinResult" hidden></p>
+        <div id="teacherUnlockedRow" hidden>
+          <p class="t-result ok" id="teacherUnlockedNote">테스트 모드 잠금 해제됨 — 이 탭을 닫으면 자동으로 다시 잠겨요.</p>
+          <div class="t-row-btns">
+            <button type="button" class="mini-btn" id="btnTeacherLock">잠금 (학생 모드로 돌아가기)</button>
+          </div>
+        </div>
+      </div>
+
       <div class="t-block">
         <h3>학생 배정 잠금 🔒</h3>
         <p class="hint">기본은 <b>잠금</b> 상태예요. 학생은 배정된 단어장·DAY 범위를 바꿀 수 없고 <b>시작하기</b>만 누릅니다. (새로고침하면 다시 잠겨요)</p>
@@ -499,10 +534,12 @@
             <div><strong>뜻 가리기</strong><small>영어 단어만 보이게</small></div>
             <input type="checkbox" class="switch" id="optHideMeaning">
           </label>
-          <label class="opt-row switch-row">
-            <div><strong>수동 테스트 모드</strong><small>마이크 대신 통과/오답 버튼</small></div>
-            <input type="checkbox" class="switch" id="optManual">
-          </label>
+          <div id="teacherManualBlock" hidden>
+            <label class="opt-row switch-row">
+              <div><strong>수동 테스트 모드</strong><small>선생님 PIN 잠금 해제 후에만 — 마이크 대신 통과/오답 버튼</small></div>
+              <input type="checkbox" class="switch" id="optManual">
+            </label>
+          </div>
           <label class="opt-row switch-row">
             <div><strong>효과음</strong><small>통과할 때 짧은 소리</small></div>
             <input type="checkbox" class="switch" id="optSound" checked>
@@ -530,7 +567,8 @@
         <h3>바로 열기 (URL 파라미터)</h3>
         <p class="hint">주소 뒤에 붙이면 이름·단어장·범위가 자동으로 채워져요.</p>
         <code class="url-sample">?name=홍길동&amp;book=고등_수능2000_신판&amp;start=11&amp;days=10</code>
-        <p class="hint">추가 옵션: <code>demo=1</code>(시범 3단어) · <code>demo=5</code>(시범 5단어) · <code>manual=1</code>(수동 모드) · <code>mode=strict</code> · <code>hide=1</code> · <code>autostart=1</code></p>
+        <p class="hint">추가 옵션: <code>demo=1</code>(시범 3단어) · <code>demo=5</code>(시범 5단어) · <code>mode=strict</code> · <code>hide=1</code> · <code>autostart=1</code></p>
+        <p class="hint"><code>manual=1</code>(수동 테스트 모드)은 위에서 <b>선생님 PIN 잠금 해제</b>를 한 뒤에만 동작해요.</p>
         <p class="hint">보충 테스트(시트 연동 전): <code>?name=김민수&amp;book=중등_BASIC_신판&amp;start=21&amp;days=10&amp;missed=11-20</code> — 어제 DAY 11~20 이 밀린 것으로 표시됩니다. <code>missed=11-20,1-10</code>처럼 두 번째 항목부터는 '이틀 전 이전' 밀린 분량으로 안내됩니다.</p>
       </div>
 
@@ -559,8 +597,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/config.js?v=1.3.0"></script>
-<script src="js/engine.js?v=1.3.0"></script>
-<script src="js/app.js?v=1.3.0"></script>
+<script src="js/config.js?v=1.4.0"></script>
+<script src="js/engine.js?v=1.4.0"></script>
+<script src="js/app.js?v=1.4.0"></script>
 </body>
 </html>
