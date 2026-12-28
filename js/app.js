@@ -11,6 +11,8 @@
 
   /* v1.4.0 설정값 */
   var STAGE = Number(CFG.SECURITY_STAGE) || 1;                       // 1 = 전환 중 · 2 = 전용코드 인증 + 비공개 단어 전용
+  // 2단계 최종 모드는 웹훅(GAS)이 설정된 교실에서만 강제한다 — 웹훅이 비어 있으면(로컬 저장 전용) 인증할 서버가 없으므로 예전 로컬 모드로 동작한다.
+  function stageStrict() { return STAGE >= 2 && !!webhookUrl(); }
   var TEACHER_PIN_HASH = String(CFG.TEACHER_PIN_HASH || '').toLowerCase();
   var TEACHER_PIN_MIN = Number(CFG.TEACHER_PIN_MIN_LEN) || 4;
   var TEACHER_PIN_MAX = Number(CFG.TEACHER_PIN_MAX_LEN) || 6;
@@ -328,7 +330,8 @@
     });
   }
   function authRequired() {
-    return STAGE >= 2 || (!!webhookUrl() && !!state.gas.supportsAuth);
+    if (!webhookUrl()) return false;
+    return STAGE >= 2 || !!state.gas.supportsAuth;
   }
   function needsCodeInput() {
     return !!webhookUrl() && (state.gas.supportsAuth || STAGE >= 2);
@@ -482,7 +485,7 @@
   }
   function fetchBooks() {
     var apiReady = !!(webhookUrl() && state.gas.supportsAuth);
-    if (STAGE >= 2) {
+    if (stageStrict()) {
       if (!apiReady) return Promise.reject(new Error('선생님께서 보안 업데이트를 준비 중이에요. 잠시 후 다시 열어 주세요.'));
       return fetchBooksApi();
     }
@@ -531,15 +534,15 @@
           debug.events.push({ t: Date.now(), e: 'words:withdrawn' });
           var werr = new Error(state.auth.message); werr.authBlocked = true; throw werr;
         }
-        if (STAGE >= 2) throw new Error((res && res.message) || '단어를 불러올 수 없어요. 담당 선생님께 말씀해 주세요.');
+        if (stageStrict()) throw new Error((res && res.message) || '단어를 불러올 수 없어요. 담당 선생님께 말씀해 주세요.');
         return fetchBookPublic(bookId);
       }).catch(function (err) {
         if (err && err.authBlocked) throw err;
-        if (STAGE >= 2) throw err;
+        if (stageStrict()) throw err;
         return fetchBookPublic(bookId);
       });
     }
-    if (STAGE >= 2) return Promise.reject(new Error('개인 전용코드로 로그인하면 단어를 불러올 수 있어요.'));
+    if (stageStrict()) return Promise.reject(new Error('개인 전용코드로 로그인하면 단어를 불러올 수 있어요.'));
     return fetchBookPublic(bookId);
   }
 
@@ -613,7 +616,7 @@
   /* 범위 요약 갱신 — 한 줄로 간단히 (DAY 1~5 · 250단어) + 잠금 카드(배정) 요약 */
   // 인증(전용코드)이 필요한 교실에서는 로그인 전에 공개 단어 파일을 미리 받지 않는다 (1단계 예외: legacy 입장 학생만 허용)
   function canLoadWordsNow() {
-    if (STAGE >= 2) return state.auth.status === 'ok';
+    if (stageStrict()) return state.auth.status === 'ok';
     if (webhookUrl() && state.gas.supportsAuth) return state.auth.status === 'ok' || state.auth.status === 'legacy';
     return true;
   }

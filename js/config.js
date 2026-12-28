@@ -18,6 +18,7 @@
                           에서만 받고, 공개 data/*.json은 사용하지 않습니다.
                           ※ 2로 바꾸기 전에 ① GAS v1.4.0 재배포 ② [에코] 단어데이터 탭 업로드
                             ③ [에코] 학생배정의 전용코드 입력을 먼저 끝내세요. (DEPLOY.md 참고)
+     · v1.4.1부터 2 = 최종 운영값 (GAS v1.4.0 배포 확인 후 공개 data/*.json 삭제 완료).
 
    TEACHER_PIN_HASH
      · 교사용 '수동 테스트 모드' 잠금 해제 PIN의 SHA-256 해시입니다.
@@ -32,10 +33,11 @@ window.ECHO_CONFIG = {
   SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
-  APP_VERSION: "1.4.0",
+  APP_VERSION: "1.4.1",
 
   // v1.4.0 보안 2단계 스위치 (1 = 전환 중 · 2 = 전용코드 인증 + 비공개 단어 전용)
-  SECURITY_STAGE: 1,
+  // v1.4.1: 2 = 최종 운영 (전용코드 인증 + 비공개 단어 API 전용 · 공개 data/*.json 없음)
+  SECURITY_STAGE: 2,
 
   // 교사용 테스트 모드 잠금 해제 PIN (SHA-256 hex, 평문 금지)
   TEACHER_PIN_HASH: "bcb2c2ec064c43eec72ccbd52b3ed7e8744f322cba90b524052902ed3bcfb750",
