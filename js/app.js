@@ -77,7 +77,8 @@
     tts: { count: 0, last: null, calls: [] },
     attempts: [],
     callAttempts: [],
-    events: []
+    events: [],
+    wakeLock: { requests: 0, acquires: 0, releases: 0, errors: 0, lastError: null, held: false }
   };
   window.__echo = { state: state, debug: debug };
 
@@ -418,6 +419,7 @@
     document.body.classList.remove('in-setup', 'in-read', 'in-done', 'in-call');
     document.body.classList.add('in-' + name);
     window.scrollTo(0, 0);
+    syncWakeLock();   // 화면 꺼짐 방지: 음독·확인 콜 중에만 유지, 그 외에는 해제
   }
 
   /* ============================================================
@@ -652,6 +654,89 @@
   }
 
   /* ============================================================
+     화면 꺼짐 방지 (Screen Wake Lock API)
+     - 음독(read) 진행 중 · 확인 콜(call) 진행 중에만 잠금 유지
+     - 다른 앱에 다녀오면 visibilitychange에서 자동 재요청
+     - DAY 완료·중지·이탈 시 즉시 해제
+     - 미지원 브라우저·권한 거절·비활성 탭은 try/catch로 조용히 폴백
+     ============================================================ */
+  var wake = { sentinel: null, pending: null, seq: 0, lastError: null };
+
+  function wakeLockSupported() {
+    return !!(typeof navigator !== 'undefined' && navigator.wakeLock && typeof navigator.wakeLock.request === 'function');
+  }
+
+  function wakeShouldHold() {
+    if (state.phase === 'read' && !state.finished) return true;
+    if (state.phase === 'call' && call && call.screen && call.active && !call.result) return true;
+    return false;
+  }
+
+  function requestWakeLock() {
+    if (!wakeShouldHold()) { releaseWakeLock(); return Promise.resolve(false); }
+    if (!wakeLockSupported()) return Promise.resolve(false);
+    if (wake.sentinel && !wake.sentinel.released) return Promise.resolve(true);
+    if (wake.pending) return wake.pending;
+    var seq = ++wake.seq;
+    debug.wakeLock.requests++;
+    try {
+      wake.pending = navigator.wakeLock.request('screen').then(function (s) {
+        wake.pending = null;
+        if (seq !== wake.seq || !wakeShouldHold()) {
+          try { s.release(); } catch (e) { /* noop */ }
+          return false;
+        }
+        wake.sentinel = s;
+        debug.wakeLock.acquires++;
+        debug.wakeLock.held = true;
+        debug.events.push({ t: Date.now(), e: 'wake:acquired' });
+        try {
+          s.addEventListener('release', function () {
+            if (wake.sentinel === s) { wake.sentinel = null; debug.wakeLock.held = false; }
+            debug.events.push({ t: Date.now(), e: 'wake:released' });
+          });
+        } catch (e) { /* noop */ }
+        return true;
+      }).catch(function (err) {
+        wake.pending = null;
+        wake.lastError = (err && err.name) ? String(err.name) : String(err);
+        debug.wakeLock.errors++;
+        debug.wakeLock.lastError = wake.lastError;
+        debug.events.push({ t: Date.now(), e: 'wake:error:' + wake.lastError });
+        return false;   // 미지원·권한 거절·비활성 탭 — 조용히 폴백
+      });
+      return wake.pending;
+    } catch (e) {
+      wake.pending = null;
+      wake.lastError = (e && e.name) ? String(e.name) : String(e);
+      debug.wakeLock.errors++;
+      debug.wakeLock.lastError = wake.lastError;
+      debug.events.push({ t: Date.now(), e: 'wake:error:' + wake.lastError });
+      return Promise.resolve(false);
+    }
+  }
+
+  function releaseWakeLock() {
+    wake.seq++;
+    wake.pending = null;
+    var s = wake.sentinel;
+    wake.sentinel = null;
+    debug.wakeLock.held = false;
+    if (!s) return;
+    try {
+      var p = s.release();
+      if (p && typeof p.catch === 'function') p.catch(function () { /* noop */ });
+    } catch (e) { /* noop */ }
+    debug.wakeLock.releases++;
+    debug.events.push({ t: Date.now(), e: 'wake:release-called' });
+  }
+
+  function syncWakeLock() {
+    if (wakeShouldHold()) requestWakeLock();
+    else releaseWakeLock();
+  }
+
+  /* ============================================================
      음성 인식 (Web Speech API)
      ============================================================ */
   var rec = {
@@ -660,7 +745,11 @@
     active: false,
     restartTimer: null,
     errors: 0,
-    lastError: null
+    lastError: null,
+    counter: null,          // 연속 인식용 세그먼트 카운터 (EchoEngine.createWordCounter)
+    speaking: false,        // TTS 재생 중 — 마이크는 켜 둔 채 자기 목소리 인식 결과만 무시
+    ttsSeq: 0,
+    ignoreUntil: 0          // TTS 종료 직후 잔여 인식 결과 무시 창(ms)
   };
   var micWatchTimer = null;
 
@@ -735,14 +824,19 @@
   function buildRecognizer() {
     var r = new SRClass();
     r.lang = 'en-US';
-    r.continuous = false;
-    r.interimResults = true;
+    r.continuous = true;      // DAY가 끝날 때까지 마이크를 켜 둔다 (한 번 말할 때마다 끄고 켜지 않음)
+    r.interimResults = true;  // 실시간 중간 결과로 바로 카운트
     r.maxAlternatives = 5;
 
     r.onstart = function () {
       rec.active = true;
       rec.errors = 0;
       clearTimeout(micWatchTimer);
+      // 새 인식 세션은 results 배열이 0부터 다시 시작한다 → 세그먼트 추적 초기화 (현재 단어 목표는 유지)
+      if (rec.counter) {
+        rec.counter.reset();
+        if (state.current) rec.counter.beginWord(state.current.word, state.settings.judgment);
+      }
       debug.events.push({ t: Date.now(), e: 'rec:start' });
       setMicUI('on', '듣는 중… 이제 단어를 읽어 보세요');
     };
@@ -751,9 +845,10 @@
     r.onend = function () {
       rec.active = false;
       debug.events.push({ t: Date.now(), e: 'rec:end' });
+      // continuous를 무시하고 끊기는 브라우저(모바일 Chrome 간혈·iOS Safari)에서만 안전 재시작
       if (rec.wanted && state.phase === 'read' && !state.finished && !state.settings.manual) {
         clearTimeout(rec.restartTimer);
-        rec.restartTimer = setTimeout(function () { safeStartRecognizer(); }, 160);
+        rec.restartTimer = setTimeout(function () { safeStartRecognizer(); }, 120);
       } else {
         setMicUI('off', state.settings.manual ? '수동 테스트 모드' : '음성 인식 꺼짐');
       }
@@ -834,26 +929,89 @@
     setMicUI('err', '음성 인식 오류: ' + (error || 'unknown'));
   }
 
+  function collectAlternatives(res) {
+    var alts = [];
+    if (!res) return alts;
+    var n = res.length || 0;
+    for (var k = 0; k < n && k < 8; k++) {
+      var t = (res[k] && res[k].transcript) ? String(res[k].transcript).trim() : '';
+      if (t) alts.push(t);
+    }
+    return alts;
+  }
+
+  function ensureCounter() {
+    if (!rec.counter && E.createWordCounter) rec.counter = E.createWordCounter();
+    return rec.counter;
+  }
+
+  function isTtsSpeaking(now) {
+    return !!rec.speaking || (rec.ignoreUntil && now < rec.ignoreUntil);
+  }
+
+  // TTS 재생 중(마이크는 켜 둔 채) 자기 목소리 인식 결과를 흡수해 버린다 — 이후 새 발화만 카운트된다
+  function absorbRecognitionResults(counter, results, now) {
+    for (var i = 0; i < results.length; i++) {
+      var res = results[i];
+      if (!res) continue;
+      var alts = collectAlternatives(res);
+      if (!alts.length) continue;
+      counter.absorb(i, alts, !!res.isFinal, now);
+    }
+  }
+
+  /**
+   * 연속 듣기(continuous) + 실시간 중간 인식(interim) 카운팅.
+   * ev.results의 세그먼트마다 카운터가 consumed/cut을 추적하므로
+   *  - interim이 길어져도 "apple" → "apple apple" → "apple apple apple"(final)이 1+1+1로만 쌓이고
+   *  - 전체 results가 재배달되거나 final이 중복돼도 이중 카운트되지 않는다.
+   *  - 오발음은 final 세그먼트에 유효 매칭이 0건일 때만 센다(interim 중에는 세지 않음).
+   */
   function handleRecognitionResult(ev) {
     if (state.phase !== 'read' || state.finished) return;
-    var interim = '';
-    var finals = [];
-    for (var i = ev.resultIndex; i < ev.results.length; i++) {
-      var res = ev.results[i];
-      if (res.isFinal) {
-        for (var k = 0; k < res.length; k++) {
-          var t = (res[k].transcript || '').trim();
-          if (t) finals.push(t);
-        }
-      } else {
-        var it = (res[0].transcript || '').trim();
-        if (it) interim += it + ' ';
-      }
+    var counter = ensureCounter();
+    if (!counter) return;
+    var results = (ev && ev.results) || [];
+    var now = Date.now();
+
+    // TTS 재생 중 + 직후 잔여 창: 결과를 흡수(컷)만 하고 카운트·오발음은 하지 않는다
+    if (isTtsSpeaking(now)) {
+      absorbRecognitionResults(counter, results, now);
+      return;
     }
-    if (finals.length) {
-      evaluateAttempt(finals, 'voice');
-    } else if (interim.trim()) {
-      showHeard(interim.trim(), 'live');
+    // 5/5 통과 직후 전환 대기(680ms): 완료 순간에 컷을 찍어 두었으므로
+    // 이 구간의 발화는 버리지 않고 다음 단어 이벤트에서 새 단어 몫으로 계산된다
+    if (state.transitioning || !state.current) return;
+
+    var addedTotal = 0, missTotal = 0, matchedText = null;
+    var liveText = '', finalText = '';
+    for (var i = 0; i < results.length; i++) {
+      var res = results[i];
+      if (!res) continue;
+      var alts = collectAlternatives(res);
+      if (!alts.length) continue;
+      var out = counter.feed(i, alts, !!res.isFinal, now);
+      if (out.added > 0) {
+        addedTotal += out.added;
+        if (out.matchedText) matchedText = out.matchedText;
+      }
+      if (out.miss) missTotal++;
+      if (res.isFinal) finalText = alts[0];
+      else liveText = alts[0];
+    }
+
+    if (liveText) showHeard(liveText, addedTotal > 0 ? '' : 'live');
+    else if (finalText) showHeard(finalText);
+
+    if (addedTotal > 0) {
+      debug.attempts.push({ t: now, target: state.current.word, alts: [matchedText || liveText || finalText || ''], matched: matchedText, added: addedTotal, source: 'voice', mode: state.settings.judgment });
+      addStamps(addedTotal, 'voice');
+    }
+    for (var m = 0; m < missTotal; m++) {
+      if (state.phase !== 'read' || state.finished || state.transitioning) break;
+      debug.attempts.push({ t: now, target: state.current ? state.current.word : '', alts: [finalText || liveText || ''], matched: null, added: 0, source: 'voice', mode: state.settings.judgment });
+      state.totalAttempts++;
+      onWrong('voice');
     }
   }
 
@@ -868,26 +1026,13 @@
   /* ============================================================
      판정 → 스탬프 · 오발음 · 다음 단어
      ============================================================ */
-  function evaluateAttempt(alts, source) {
+  function addStamps(n, source) {
     if (state.phase !== 'read' || state.finished || state.transitioning || !state.current) return;
-    if (!alts || !alts.length) return;
-    state.totalAttempts++;
-    var target = state.current.word;
-    var mode = state.settings.judgment;
-    var matched = null;
-    for (var i = 0; i < alts.length; i++) {
-      if (E.isMatch(target, alts[i], mode)) { matched = alts[i]; break; }
-    }
-    var top = alts[0];
-    showHeard(top);
-    debug.attempts.push({ t: Date.now(), target: target, alts: alts, matched: matched, source: source, mode: mode });
-    if (matched) onCorrect(source);
-    else onWrong(source);
-  }
-
-  function onCorrect(source) {
-    state.stamps++;
-    state.totalPass++;
+    n = Math.min(Math.max(1, n | 0), 5 - state.stamps);
+    if (n <= 0) return;
+    state.stamps += n;
+    state.totalPass += n;
+    if (source !== 'manual') state.totalAttempts += n;
     updateStamps(true);
     updateProgress();
     flashCard('ok');
@@ -895,6 +1040,8 @@
     vibrate(25);
     if (state.stamps >= 5) {
       state.transitioning = true;
+      // 5/5 통과 순간의 토큰 수를 컷으로 찍는다 — 마이크를 끄지 않고 다음 단어로 넘어간다
+      if (rec.counter) rec.counter.completeWord();
       var isLast = state.index >= state.session.words.length - 1;
       if (isLast) stopTimer(); // 마지막 단어 5회 통과하는 순간 타이머 정지
       setCoach('5회 통과! 다음 단어로 넘어갑니다.', 'ok', '🎉');
@@ -907,6 +1054,8 @@
       setCoach('통과! ' + state.stamps + '/5 — 계속 읽어요.', 'ok', '✅');
     }
   }
+
+  function onCorrect(source) { addStamps(1, source); }
 
   function onWrong(source) {
     state.totalWrong++;
@@ -977,6 +1126,7 @@
       showToast('마지막 단어예요. 5회 통과하면 완료돼요.');
       return;
     }
+    if (rec.counter) rec.counter.completeWord();   // 건너뛴 단어의 잔여 발화가 다음 단어에 섞이지 않게 컷
     state.index++;
     loadCurrentWord();
     debug.events.push({ t: Date.now(), e: 'word:skip', index: state.index });
@@ -997,6 +1147,9 @@
     state.stamps = 0;
     state.wordWrong = 0;
     state.transitioning = false;
+    // 마이크를 끄지 않고 다음 단어로 전환 — 이 단어의 목표만 바꿔 끼운다
+    var ctr = ensureCounter();
+    if (ctr) ctr.beginWord(w.word, state.settings.judgment);
     var dc = $('#dayChip'); if (dc) dc.textContent = 'DAY ' + w.day;
     $('#wordMeta').textContent = 'DAY ' + w.day + ' · ' + dayIndexInSession(w) + '번째 단어';
 
@@ -1075,8 +1228,11 @@
       if (auto) showToast('이 브라우저는 발음 듣기를 지원하지 않아요');
       return;
     }
+    var mySeq = null;
     try {
       window.speechSynthesis.cancel();
+      // TTS 재생 중에는 마이크를 끄지 않고(DAY 내내 켜 둔 상태) 인식 결과만 무시한다
+      mySeq = beginTtsGuard();
       var u = new window.SpeechSynthesisUtterance(text);
       u.lang = 'en-US';
       u.rate = Number(state.settings.ttsRate) || 0.85;
@@ -1085,7 +1241,12 @@
       var v = pickVoice();
       if (v) u.voice = v;
       var done = false;
-      function finish() { if (done) return; done = true; setSpeaking(false); }
+      function finish() {
+        if (done) return;
+        done = true;
+        if (mySeq === rec.ttsSeq) setSpeaking(false);
+        endTtsGuard(mySeq);
+      }
       u.onstart = function () { setSpeaking(true); };
       u.onend = finish;
       u.onerror = finish;
@@ -1095,8 +1256,22 @@
       var expected = Math.max(1500, text.length * 110 + 900);
       setTimeout(finish, expected);
     } catch (e) {
+      if (mySeq != null) endTtsGuard(mySeq);
       setSpeaking(false);
     }
+  }
+
+  /* TTS 재생 중 자기 목소리 무시 게이트 (마이크는 계속 켜 둠) */
+  function beginTtsGuard() {
+    rec.ttsSeq = (rec.ttsSeq || 0) + 1;
+    rec.speaking = true;
+    rec.ignoreUntil = 0;
+    return rec.ttsSeq;
+  }
+  function endTtsGuard(seq) {
+    if (seq !== rec.ttsSeq) return;   // 뒤이은 TTS가 이미 시작됐으면 건드리지 않음
+    rec.speaking = false;
+    rec.ignoreUntil = Date.now() + 350;   // 인식 서버에서 늦게 도착하는 TTS 소리 잔여분 무시
   }
 
   var audioCtx = null;
@@ -1208,6 +1383,9 @@
     state.totalWrong = 0; state.totalPass = 0; state.totalAttempts = 0;
     state.finished = false; state.transitioning = false; state.lastRecord = null;
     debug.attempts = []; debug.events = [];
+    // 연속 인식 카운터 새 세션으로 초기화 (마이크는 DAY가 끝날 때까지 계속 켜 둔다)
+    ensureCounter().reset();
+    rec.speaking = false; rec.ignoreUntil = 0; rec.ttsSeq = (rec.ttsSeq || 0) + 1;
     saveLast();
 
     // 사용자 클릭(제스처) 안에서 바로 마이크 시작 (iOS Safari 대응)
@@ -2286,6 +2464,7 @@
     publishCallResult();
     saveCallState();
     updateCallEntryUI();
+    syncWakeLock();   // 확인 콜 종료 → 화면 잠금 해제
   }
 
   function onCallTimeout(manualFlag) {
@@ -2309,6 +2488,7 @@
     saveCallState();
     if (call.screen) showCallResultCard();
     updateCallEntryUI();
+    syncWakeLock();   // 확인 콜 시도 종료 → 화면 잠금 해제
   }
 
   function onCallSkipClick() {
@@ -2398,13 +2578,14 @@
       call.callDuration = '';
     }
     call.current = call.queue[0] || null;
-    if (!call.current) { call.active = false; call.result = '불통과'; saveCallState(); return; }
+    if (!call.current) { call.active = false; call.result = '불통과'; saveCallState(); syncWakeLock(); return; }
     setCallCard('body');
     renderCallBadges();
     renderCallProgress();
     updateCallTimerUI(call.deadlineAt - Date.now());
     saveCallState();
     debug.events.push({ t: Date.now(), e: 'call:attempt-start', attempt: call.attempt, target: call.targetCount, resume: !!isResume });
+    syncWakeLock();   // 확인 콜 진행 중 → 화면 잠금 유지
     askCallQuestion();
   }
 
@@ -2935,9 +3116,19 @@
       else if (!$('#teacherOverlay').hidden) closeOverlay('#teacherOverlay');
     });
 
-    // 탭을 떠나면 발음 재생 정지
+    // 탭을 떠나면 발음 재생 정지 · 돌아오면 음독/확인 콜 중일 때 화면 잠금 재요청
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden) { try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) { /* noop */ } setSpeaking(false); }
+      if (document.hidden) {
+        try { window.speechSynthesis && window.speechSynthesis.cancel(); } catch (e) { /* noop */ }
+        setSpeaking(false);
+        if (rec.speaking) { rec.ttsSeq++; rec.speaking = false; rec.ignoreUntil = Date.now() + 350; }
+        return;
+      }
+      syncWakeLock();
+      if (rec.wanted && state.phase === 'read' && !state.finished && !state.settings.manual && !rec.active) {
+        clearTimeout(rec.restartTimer);
+        rec.restartTimer = setTimeout(function () { safeStartRecognizer(); }, 120);
+      }
     });
   }
 
@@ -2975,6 +3166,7 @@
   function leaveReading() {
     stopTimer();
     stopMic();
+    releaseWakeLock();
     setSpeaking(false);
     state.finished = false;
     state.transitioning = false;

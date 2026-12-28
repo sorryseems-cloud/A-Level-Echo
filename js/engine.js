@@ -153,6 +153,172 @@
     return containsInOrder(h, t, true);
   }
 
+  /* ---------- 연속 발화: 목표 단어 매칭 횟수 · 세그먼트 카운터 ---------- */
+  /** 들린 토큰 안에서 목표 토큰열이 몇 번 나왔는지 (한 단어는 토큰 개수, 구는 겹치지 않게 순서대로) */
+  function countTokenMatches(targetTokens, heardTokens, basic) {
+    if (!targetTokens.length || !heardTokens.length) return 0;
+    if (targetTokens.length === 1) {
+      var n = 0;
+      for (var i = 0; i < heardTokens.length; i++) if (tokenEquals(targetTokens[0], heardTokens[i], basic)) n++;
+      return n;
+    }
+    var count = 0, ti = 0;
+    for (var hi = 0; hi < heardTokens.length; hi++) {
+      if (tokenEquals(targetTokens[ti], heardTokens[hi], basic)) {
+        ti++;
+        if (ti === targetTokens.length) { count++; ti = 0; }
+      }
+    }
+    return count;
+  }
+
+  /** 들린 텍스트 안에 목표 단어(또는 구)가 몇 번 나왔는지 — isMatch와 같은 판정 규칙을 그대로 쓴다 */
+  function countMatches(target, heard, mode) {
+    var basic = mode !== 'strict';
+    return countTokenMatches(tokenize(target, basic), tokenize(heard, basic), basic);
+  }
+
+  function tokensAllFrom(prevTokens, tokens, basic) {
+    if (!prevTokens.length || !tokens.length) return false;
+    for (var i = 0; i < tokens.length; i++) {
+      var ok = false;
+      for (var j = 0; j < prevTokens.length; j++) if (tokenEquals(prevTokens[j], tokens[i], basic)) { ok = true; break; }
+      if (!ok) return false;
+    }
+    return true;
+  }
+
+  /**
+   * 연속 음성 인식용 단어 카운터.
+   * SpeechRecognition 결과 세그먼트(ev.results[i])마다 이미 카운트한 매칭 횟수(consumed)와
+   * 단어 전환 시점의 컷(cuts: 그때까지의 토큰 수)을 추적한다.
+   *  - interim이 길어지거나 같은 결과가 다시 배달돼도 이중 카운트하지 않는다.
+   *  - 오발음(miss)은 isFinal 시점에, 그 세그먼트에서 유효 매칭이 0건이고
+   *    컷 이후 새 발화가 있을 때만 1회 센다.
+   *  - completeWord()는 5/5 통과 순간에 호출: 지금까지의 토큰 수를 컷으로 찍어
+   *    이후 발화(남은 발음·다음 단어)만 새 단어의 몫으로 남긴다.
+   *  - absorb()는 TTS 재생 중 자기 목소리 인식 결과를 버릴 때 호출한다.
+   */
+  function createWordCounter() {
+    var segs = {};
+    var targetTokens = [];
+    var prevTokens = [];
+    var basic = true;
+
+    function newSeg() {
+      return { cuts: {}, toks: {}, consumed: 0, missDone: false, finalSeen: false, finalText: '', finalAt: 0, carry: false };
+    }
+    function resetSeg(st) {
+      st.cuts = {}; st.toks = {}; st.consumed = 0; st.missDone = false;
+      st.finalSeen = false; st.finalText = ''; st.finalAt = 0; st.carry = false;
+    }
+    function getSeg(i) { return segs[i] || (segs[i] = newSeg()); }
+    function cleanAlts(alts) {
+      var out = [];
+      if (!alts) return out;
+      for (var k = 0; k < alts.length; k++) {
+        var t = String(alts[k] == null ? '' : alts[k]).trim();
+        if (t) out.push(t);
+      }
+      return out;
+    }
+
+    function reset() { segs = {}; targetTokens = []; prevTokens = []; basic = true; }
+
+    function beginWord(target, mode) {
+      basic = mode !== 'strict';
+      targetTokens = tokenize(target, basic);
+      var keys = Object.keys(segs);
+      for (var i = 0; i < keys.length; i++) {
+        segs[keys[i]].consumed = 0;
+        segs[keys[i]].missDone = false;
+      }
+    }
+
+    function completeWord() {
+      prevTokens = targetTokens.slice();
+      var keys = Object.keys(segs);
+      for (var i = 0; i < keys.length; i++) {
+        var st = segs[keys[i]];
+        for (var a in st.toks) if (Object.prototype.hasOwnProperty.call(st.toks, a)) st.cuts[a] = st.toks[a];
+        st.consumed = 0;
+        st.carry = true;
+      }
+    }
+
+    function feed(index, alts, isFinal, now) {
+      alts = cleanAlts(alts);
+      var tnow = typeof now === 'number' ? now : 0;
+      var st = getSeg(index);
+      // 같은 세그먼트의 확정 결과가 다시 배달돼도 중복 카운트·중복 오발음 없음
+      if (isFinal && st.finalSeen) return { added: 0, miss: false, matchedText: null, duplicate: true, consumed: st.consumed };
+      // 확정된 뒤 같은 인덱스에 다시 중간 결과가 오면(일부 브라우저의 인덱스 재사용) 새 발화로 본다
+      if (!isFinal && st.finalSeen) resetSeg(st);
+      if (!alts.length) {
+        if (isFinal) { st.finalSeen = true; st.finalAt = tnow; st.finalText = ''; st.missDone = true; st.toks = {}; }
+        return { added: 0, miss: false, matchedText: null, consumed: st.consumed };
+      }
+      var maxCount = 0, bestText = null, effAny = [];
+      for (var k = 0; k < alts.length; k++) {
+        var toks = tokenize(alts[k], basic);
+        st.toks[k] = toks.length;
+        var cut = st.cuts[k] || 0;
+        if (toks.length <= cut) continue;
+        var eff = toks.slice(cut);
+        if (eff.length > effAny.length) effAny = eff;
+        var c = countTokenMatches(targetTokens, eff, basic);
+        if (c > maxCount) { maxCount = c; bestText = alts[k]; }
+      }
+      var added = Math.max(0, maxCount - st.consumed);
+      if (added > 0) st.consumed = maxCount;
+      var miss = false;
+      if (isFinal) {
+        st.finalSeen = true; st.finalAt = tnow; st.finalText = alts[0];
+        if (!st.missDone) {
+          st.missDone = true;
+          if (st.consumed === 0 && effAny.length > 0) {
+            // 컷 이전 단어의 잔여 발화만 이어서 들어온 경우는 새 단어 오발음으로 세지 않는다
+            var stale = st.carry && tokensAllFrom(prevTokens, effAny, basic);
+            if (!stale) miss = true;
+          }
+        }
+      }
+      return { added: added, miss: miss, matchedText: bestText, consumed: st.consumed };
+    }
+
+    function absorb(index, alts, isFinal, now) {
+      alts = cleanAlts(alts);
+      var tnow = typeof now === 'number' ? now : 0;
+      var st = getSeg(index);
+      if (isFinal && st.finalSeen) return;
+      if (!isFinal && st.finalSeen) resetSeg(st);
+      for (var k = 0; k < alts.length; k++) {
+        var len = tokenize(alts[k], basic).length;
+        st.toks[k] = len;
+        st.cuts[k] = len;
+      }
+      st.consumed = 0;
+      if (isFinal) {
+        st.finalSeen = true; st.finalAt = tnow; st.finalText = alts[0] || ''; st.missDone = true;
+      }
+    }
+
+    function segments() {
+      var out = {};
+      Object.keys(segs).forEach(function (k) { out[k] = JSON.parse(JSON.stringify(segs[k])); });
+      return out;
+    }
+
+    return {
+      reset: reset,
+      beginWord: beginWord,
+      completeWord: completeWord,
+      feed: feed,
+      absorb: absorb,
+      segments: segments
+    };
+  }
+
   /* ---------- 범위 · 세션 단어 ---------- */
   function clampInt(v, min, max) {
     v = parseInt(v, 10);
@@ -305,6 +471,9 @@
     baseStem: baseStem,
     tokenEquals: tokenEquals,
     isMatch: isMatch,
+    countTokenMatches: countTokenMatches,
+    countMatches: countMatches,
+    createWordCounter: createWordCounter,
     buildSessionWords: buildSessionWords,
     clampInt: clampInt,
     maxDayOf: maxDayOf,

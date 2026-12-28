@@ -17,7 +17,7 @@ window.ECHO_CONFIG = {
   SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
-  APP_VERSION: "1.2.0",
+  APP_VERSION: "1.3.0",
 
   // 판정 기본값: "basic" (복수·시제·동음이의어 허용) | "strict" (정확히 일치)
   DEFAULT_JUDGMENT: "basic",
