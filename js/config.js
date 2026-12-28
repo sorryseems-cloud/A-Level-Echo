@@ -33,7 +33,7 @@ window.ECHO_CONFIG = {
   SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
-  APP_VERSION: "1.4.2",
+  APP_VERSION: "1.5.0",
 
   // v1.4.0 보안 2단계 스위치 (1 = 전환 중 · 2 = 전용코드 인증 + 비공개 단어 전용)
   // v1.4.1: 2 = 최종 운영 (전용코드 인증 + 비공개 단어 API 전용 · 공개 data/*.json 없음)

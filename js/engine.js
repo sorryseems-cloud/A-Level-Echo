@@ -97,7 +97,161 @@
     return s;
   }
 
-  function tokenEquals(a, b, basic) {
+  /* ---------- 근사(음운) 발음 매칭 — basic 전용 (v1.5.0) ----------
+     한국 학생의 발음(ㄹ/ㄴ·L/R 혼동, F↔P, B↔V, T↔D, C↔K, 모음 뭉침, 받침 탈락)과
+     STT가 비슷하게 적은 형태(fuck↔focus, school↔scold, shall↔social …)를 너그럽게 받는다.
+       · 철자 → 음소 계열열: 모음은 모두 V, 자음은 계열 기호(P,B,T,K,S,C,L,N,M,J,W,H)
+       · 가중 편집거리(×2): 모음 교체·삽입·탈락 1 / 자음 삽입·탈락 2(허용된 자리만) / 다른 계열 자음 교체 불가
+         - 자음 탈락: 어말 자음(S,T,K,P,L,N,B) · 유음 L/R · 마찰음 S 만
+         - 자음 삽입: 들린 말의 어말 S/T/L 만 (focus→focuss, scold→scolds, social→soshall)
+       · 첫 음소 계열이 다르면 거부(page↔age, income↔come)
+       · 아나그램 거부(quiet↔quite)
+       · 목표가 모음으로 끝나는데 들린 말이 자음으로 끝나면 거부(apple↔app, banana↔banan)
+       · 교재의 다른 단어로 정확히 들린 경우(lexicon)는 근사 매칭하지 않는다 (tokenEquals에서 차단)
+       · 최소대립쌍(STRICT_PAIRS)은 근사 매칭 금지 */
+  var STRICT_PAIRS = {
+    'age|page': 1, 'page|age': 1,
+    'approach|reproach': 1, 'reproach|approach': 1,
+    'ship|sheep': 1, 'sheep|ship': 1,
+    'quiet|quite': 1, 'quite|quiet': 1,
+    'accept|except': 1, 'except|accept': 1,
+    'facial|social': 1, 'social|facial': 1,
+    'famous|focus': 1, 'focus|famous': 1
+  };
+  var PHONE_DROP_FINAL = { S: 1, T: 1, K: 1, P: 1, L: 1, N: 1, B: 1 };
+  var PHONE_ADD_FINAL = { S: 1, T: 1, L: 1 };
+  // 한국 학생이 섞어 쓰는 인접 음소 계열(교체 비용 1로 허용)
+  var PHONE_CONFUSE = {
+    K: { S: 1, J: 1 },          // c의 경음/연음(accept→akkept), g/k(aboriginal→aborikinal)
+    S: { K: 1 },
+    J: { K: 1 },
+    P: { B: 1 },                // ㅂ/ㅍ (p↔b)
+    B: { P: 1 }
+  };
+  var PHONO_INF = 99;
+
+  /** 철자 → 음소 계열 토큰열 */
+  function phoneticSeq(word) {
+    var s = String(word == null ? '' : word).toLowerCase().replace(/[^a-z]/g, '');
+    var out = [], i = 0, n = s.length;
+    function isV(ch) { return ch === 'a' || ch === 'e' || ch === 'i' || ch === 'o' || ch === 'u' || ch === 'y'; }
+    while (i < n) {
+      var tri = s.substr(i, 3), two = s.substr(i, 2), c = s.charAt(i);
+      var c2 = i + 1 < n ? s.charAt(i + 1) : '';
+      var c3 = i + 2 < n ? s.charAt(i + 2) : '';
+      if (tri === 'sch') { out.push('S', 'K'); i += 3; continue; }
+      if (tri === 'tch') { out.push('C'); i += 3; continue; }
+      if (tri === 'dge') { out.push('J'); i += 3; continue; }
+      if (tri === 'igh') { out.push('V'); i += 3; continue; }
+      if (two === 'ti' && isV(c3)) { out.push('S'); i += 2; continue; }
+      if (two === 'ci' && isV(c3)) { out.push('S'); i += 2; continue; }
+      if (two === 'sh') { out.push('S'); i += 2; continue; }
+      if (two === 'ch') { out.push('C'); i += 2; continue; }
+      if (two === 'th') { out.push('T'); i += 2; continue; }
+      if (two === 'ph') { out.push('P'); i += 2; continue; }
+      if (two === 'wh') { out.push('W'); i += 2; continue; }
+      if (two === 'ck') { out.push('K'); i += 2; continue; }
+      if (two === 'qu') { out.push('K', 'W'); i += 2; continue; }
+      if (two === 'ng') { out.push('N'); i += 2; continue; }
+      if (two === 'gh') { i += 2; continue; }
+      if ((two === 'kn' || two === 'gn') && i === 0) { out.push('N'); i += 2; continue; }
+      if (two === 'wr' && i === 0) { out.push('L'); i += 2; continue; }
+      if (two === 'mb' && i + 2 === n) { out.push('M'); i += 2; continue; }
+      if (two === 'bt' && i + 2 === n) { out.push('T'); i += 2; continue; }
+      if (two === 'mn' && i + 2 === n) { out.push('M'); i += 2; continue; }
+      if (isV(c)) { out.push('V'); i += 1; continue; }
+      if (c === 'p' || c === 'f') out.push('P');
+      else if (c === 'b' || c === 'v') out.push('B');
+      else if (c === 't' || c === 'd') out.push('T');
+      else if (c === 'k' || c === 'q') out.push('K');
+      else if (c === 'c') out.push((c2 === 'e' || c2 === 'i' || c2 === 'y') ? 'S' : 'K');
+      else if (c === 'x') { out.push('K', 'S'); }
+      else if (c === 's' || c === 'z') out.push('S');
+      else if (c === 'l' || c === 'r') out.push('L');
+      else if (c === 'n') out.push('N');
+      else if (c === 'm') out.push('M');
+      else if (c === 'j') out.push('J');
+      else if (c === 'g') out.push((c2 === 'e' || c2 === 'i' || c2 === 'y') ? 'J' : 'K');
+      else if (c === 'h') out.push('H');
+      else if (c === 'w') out.push('W');
+      else out.push('?');
+      i += 1;
+    }
+    return out;
+  }
+
+  /** 음소 계열열 가중 편집거리 (제한된 연산만 허용) */
+  function phonoDist(a, b) {
+    var la = a.length, lb = b.length;
+    if (Math.abs(la - lb) > 5) return PHONO_INF;
+    var prev = new Array(lb + 1), cur, i, j;
+    prev[0] = 0;
+    for (j = 1; j <= lb; j++) {
+      var bj = b[j - 1];
+      var addb = bj === 'V' ? 1 : ((j === lb && PHONE_ADD_FINAL[bj]) ? 2 : PHONO_INF);
+      prev[j] = prev[j - 1] + addb;
+      if (prev[j] > PHONO_INF) prev[j] = PHONO_INF;
+    }
+    for (i = 1; i <= la; i++) {
+      var ai = a[i - 1];
+      var del;
+      if (ai === 'V') del = 1;
+      else if ((i === la && PHONE_DROP_FINAL[ai]) || ai === 'L' || ai === 'S') del = 2;
+      else del = PHONO_INF;
+      cur = new Array(lb + 1);
+      cur[0] = prev[0] + del;
+      if (cur[0] > PHONO_INF) cur[0] = PHONO_INF;
+      for (j = 1; j <= lb; j++) {
+        var bjj = b[j - 1];
+        var sc;
+        if (ai === bjj) sc = 0;
+        else if (ai === 'V' && bjj === 'V') sc = 1;
+        else if (PHONE_CONFUSE[ai] && PHONE_CONFUSE[ai][bjj]) sc = 1;
+        else sc = PHONO_INF;
+        var addj = bjj === 'V' ? 1 : ((j === lb && PHONE_ADD_FINAL[bjj]) ? 2 : PHONO_INF);
+        var v1 = prev[j] + del;
+        var v2 = cur[j - 1] + addj;
+        var v3 = prev[j - 1] + sc;
+        var m = v1 < v2 ? v1 : v2;
+        if (v3 < m) m = v3;
+        cur[j] = m > PHONO_INF ? PHONO_INF : m;
+      }
+      prev = cur;
+    }
+    return prev[lb];
+  }
+
+  function sortedLetters(w) {
+    return String(w).split('').sort().join('');
+  }
+
+  function wordVowelCons(seq) {
+    var v = 0;
+    for (var i = 0; i < seq.length; i++) if (seq[i] === 'V') v++;
+    return { v: v, c: seq.length - v };
+  }
+
+  /** 근사(음운) 매칭: strict/lexicon 규칙과 무관한 순수 음운 비교 */
+  function fuzzyTokenEquals(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length < 3 || b.length < 3) return false;
+    if (STRICT_PAIRS[a + '|' + b]) return false;
+    if (sortedLetters(a) === sortedLetters(b)) return false;           // 아나그램(quiet↔quite)
+    var pa = phoneticSeq(a), pb = phoneticSeq(b);
+    if (!pa.length || !pb.length) return false;
+    if (pa[0] !== pb[0]) return false;                               // page↔age, income↔come
+    var va = wordVowelCons(pa), vb = wordVowelCons(pb);
+    if (Math.abs(va.v - vb.v) > 1 || Math.abs(va.c - vb.c) > 1) return false;
+    if (pa[pa.length - 1] === 'V' && pb[pb.length - 1] !== 'V') return false;   // apple↔app, banana↔banan
+    return phonoDist(pa, pb) <= 5;
+  }
+
+  function sortedLettersKey(a, b) {
+    return a < b ? (a + '|' + b) : (b + '|' + a);
+  }
+
+
+  function tokenEquals(a, b, basic, lex) {
     if (a === b) return true;
     if (!basic) return false;
     if (a.length < 2 || b.length < 2) return false;
@@ -105,21 +259,38 @@
     var sa = baseStem(a), sb = baseStem(b);
     if (sa === sb) return true;
     if (sa === b || a === sb) return true;
-    return false;
+    if (lex && lex[b]) return false;   // 들린 토큰이 교재의 '다른 단어'로 정확히 들리면 근사 매칭 금지
+    return fuzzyTokenEquals(a, b);
+  }
+
+  /** 교재 단어 목록 → lexicon(토큰 맵). state.bookData.words 에서 만든다. */
+  function buildLexicon(words) {
+    var lex = Object.create(null);
+    if (!words || !words.length) return lex;
+    for (var i = 0; i < words.length; i++) {
+      var raw = words[i];
+      if (raw && typeof raw === 'object') raw = raw.word;
+      var toks = tokenize(raw, false);
+      for (var j = 0; j < toks.length; j++) {
+        lex[toks[j]] = 1;
+        if (HOMOPHONES[toks[j]]) lex[HOMOPHONES[toks[j]]] = 1;   // basic 모드 토큰 매핑(break→brake)도 같은 단어로 취급
+      }
+    }
+    return lex;
   }
 
   /** heard 토큰 안에 target 토큰이 순서대로 들어 있는지 (부분 발화·문장 속 단어 허용) */
-  function containsInOrder(heard, target, basic) {
+  function containsInOrder(heard, target, basic, lex) {
     var ti = 0;
     for (var hi = 0; hi < heard.length && ti < target.length; hi++) {
-      if (tokenEquals(target[ti], heard[hi], basic)) ti++;
+      if (tokenEquals(target[ti], heard[hi], basic, lex)) ti++;
     }
     return ti === target.length;
   }
 
-  function arrayEquals(a, b, basic) {
+  function arrayEquals(a, b, basic, lex) {
     if (a.length !== b.length) return false;
-    for (var i = 0; i < a.length; i++) if (!tokenEquals(a[i], b[i], basic)) return false;
+    for (var i = 0; i < a.length; i++) if (!tokenEquals(a[i], b[i], basic, lex)) return false;
     return true;
   }
 
@@ -128,16 +299,17 @@
    * @param {string} target 목표 단어(또는 구)
    * @param {string} heard  STT가 들린 대로 적은 텍스트
    * @param {"basic"|"strict"} mode
+   * @param {Object} [lex] buildLexicon() 맵 — basic 근사 매칭에서 '다른 교재 단어' 차단용
    * @returns {boolean}
    */
-  function isMatch(target, heard, mode) {
+  function isMatch(target, heard, mode, lex) {
     var basic = mode !== 'strict';
     var t = tokenize(target, basic);
     var h = tokenize(heard, basic);
     if (!t.length || !h.length) return false;
 
     // 1) 전체 일치
-    if (arrayEquals(t, h, basic)) return true;
+    if (arrayEquals(t, h, basic, lex)) return true;
 
     if (!basic) {
       // 엄격: 전체가 정확히 같아야 한다 (문장부호·대소문자만 무시)
@@ -147,42 +319,63 @@
     // 2) 기본: 들린 말 안에 목표 단어(구)가 순서대로 들어 있으면 통과
     if (t.length === 1) {
       // 한 단어 목표는 heard 토큰 하나와만 비교 (page ≠ age)
-      for (var i = 0; i < h.length; i++) if (tokenEquals(t[0], h[i], true)) return true;
+      for (var i = 0; i < h.length; i++) if (tokenEquals(t[0], h[i], true, lex)) return true;
       return false;
     }
-    return containsInOrder(h, t, true);
+    return containsInOrder(h, t, true, lex);
   }
 
   /* ---------- 연속 발화: 목표 단어 매칭 횟수 · 세그먼트 카운터 ---------- */
-  /** 들린 토큰 안에서 목표 토큰열이 몇 번 나왔는지 (한 단어는 토큰 개수, 구는 겹치지 않게 순서대로) */
-  function countTokenMatches(targetTokens, heardTokens, basic) {
-    if (!targetTokens.length || !heardTokens.length) return 0;
+  /** 들린 토큰열에서 목표 토큰열이 매칭된 횟수와 근사 비용(정확할수록 0) */
+  function tokenPairCost(t, h, basic, lex) {
+    if (t === h) return 0;
+    if (HOMOPHONES[t] && HOMOPHONES[t] === (HOMOPHONES[h] || h)) return 0;
+    var st = baseStem(t), sh = baseStem(h);
+    if (st === sh || st === h || t === sh) return 0;
+    if (lex && lex[h]) return 0;
+    var d = phonoDist(phoneticSeq(t), phoneticSeq(h));
+    return d >= PHONO_INF ? 0 : d;
+  }
+
+  function scanMatches(targetTokens, heardTokens, basic, lex) {
+    var count = 0, cost = 0;
+    if (!targetTokens.length || !heardTokens.length) return { count: 0, cost: 0 };
     if (targetTokens.length === 1) {
-      var n = 0;
-      for (var i = 0; i < heardTokens.length; i++) if (tokenEquals(targetTokens[0], heardTokens[i], basic)) n++;
-      return n;
+      for (var i = 0; i < heardTokens.length; i++) {
+        if (tokenEquals(targetTokens[0], heardTokens[i], basic, lex)) {
+          count++;
+          cost += tokenPairCost(targetTokens[0], heardTokens[i], basic, lex);
+        }
+      }
+      return { count: count, cost: cost };
     }
-    var count = 0, ti = 0;
+    var ti = 0;
     for (var hi = 0; hi < heardTokens.length; hi++) {
-      if (tokenEquals(targetTokens[ti], heardTokens[hi], basic)) {
+      if (tokenEquals(targetTokens[ti], heardTokens[hi], basic, lex)) {
+        cost += tokenPairCost(targetTokens[ti], heardTokens[hi], basic, lex);
         ti++;
         if (ti === targetTokens.length) { count++; ti = 0; }
       }
     }
-    return count;
+    return { count: count, cost: cost };
+  }
+
+  /** 들린 토큰 안에서 목표 토큰열이 몇 번 나왔는지 (한 단어는 토큰 개수, 구는 겹치지 않게 순서대로) */
+  function countTokenMatches(targetTokens, heardTokens, basic, lex) {
+    return scanMatches(targetTokens, heardTokens, basic, lex).count;
   }
 
   /** 들린 텍스트 안에 목표 단어(또는 구)가 몇 번 나왔는지 — isMatch와 같은 판정 규칙을 그대로 쓴다 */
-  function countMatches(target, heard, mode) {
+  function countMatches(target, heard, mode, lex) {
     var basic = mode !== 'strict';
-    return countTokenMatches(tokenize(target, basic), tokenize(heard, basic), basic);
+    return countTokenMatches(tokenize(target, basic), tokenize(heard, basic), basic, lex);
   }
 
-  function tokensAllFrom(prevTokens, tokens, basic) {
+  function tokensAllFrom(prevTokens, tokens, basic, lex) {
     if (!prevTokens.length || !tokens.length) return false;
     for (var i = 0; i < tokens.length; i++) {
       var ok = false;
-      for (var j = 0; j < prevTokens.length; j++) if (tokenEquals(prevTokens[j], tokens[i], basic)) { ok = true; break; }
+      for (var j = 0; j < prevTokens.length; j++) if (tokenEquals(prevTokens[j], tokens[i], basic, lex)) { ok = true; break; }
       if (!ok) return false;
     }
     return true;
@@ -199,11 +392,14 @@
    *    이후 발화(남은 발음·다음 단어)만 새 단어의 몫으로 남긴다.
    *  - absorb()는 TTS 재생 중 자기 목소리 인식 결과를 버릴 때 호출한다.
    */
+  var DUP_FINAL_MS = 450;   // 같은 세그먼트의 final이 이 간격 안에 다시 오면 '재배달'로 보고 무시
+
   function createWordCounter() {
     var segs = {};
     var targetTokens = [];
     var prevTokens = [];
     var basic = true;
+    var lexicon = null;     // 교재 단어 맵(buildLexicon) — 근사 매칭에서 '다른 단어' 차단
 
     function newSeg() {
       return { cuts: {}, toks: {}, consumed: 0, missDone: false, finalSeen: false, finalText: '', finalAt: 0, carry: false };
@@ -222,8 +418,18 @@
       }
       return out;
     }
+    function normKey(s) { return normalizeText(s || ''); }
 
     function reset() { segs = {}; targetTokens = []; prevTokens = []; basic = true; }
+
+    function setLexicon(wordsOrMap) {
+      if (wordsOrMap === null || wordsOrMap === undefined) { lexicon = null; return; }
+      if (typeof wordsOrMap === 'object' && !Array.isArray(wordsOrMap) && !(typeof wordsOrMap.length === 'number' && typeof wordsOrMap.push === 'function')) {
+        lexicon = wordsOrMap; return;
+      }
+      lexicon = buildLexicon(wordsOrMap);
+    }
+    function getLexicon() { return lexicon; }
 
     function beginWord(target, mode) {
       basic = mode !== 'strict';
@@ -246,19 +452,39 @@
       }
     }
 
-    function feed(index, alts, isFinal, now) {
+    /**
+     * @param {number} index  ev.results 인덱스
+     * @param {string[]} alts  대안 텍스트들 (top 우선)
+     * @param {boolean} isFinal
+     * @param {number} now
+     * @param {number} [segCount]  ev.results.length — 같은 인덱스 재사용(새 발화) 판별용
+     */
+    function feed(index, alts, isFinal, now, segCount) {
       alts = cleanAlts(alts);
       var tnow = typeof now === 'number' ? now : 0;
       var st = getSeg(index);
-      // 같은 세그먼트의 확정 결과가 다시 배달돼도 중복 카운트·중복 오발음 없음
-      if (isFinal && st.finalSeen) return { added: 0, miss: false, matchedText: null, duplicate: true, consumed: st.consumed };
+      // 같은 세그먼트의 확정 결과가 다시 배달돼도 중복 카운트·중복 오발음 없음.
+      // 단, Android Chrome continuous 모드는 '같은 인덱스(i)를 여러 발화에 재사용'한다:
+      //  - 세그먼트가 마지막(또는 segCount 미지정)이고,
+      //  - 직전 final과 간격이 DUP_FINAL_MS보다 크거나 텍스트가 다르면
+      //  → 재배달이 아니라 '같은 인덱스의 새 발화'로 보고 새로 센다. (정확히 3회에서 멈추던 버그)
+      if (isFinal && st.finalSeen) {
+        var gap = tnow - (st.finalAt || 0);
+        var isLast = (typeof segCount !== 'number') || (index >= segCount - 1);
+        var rapid = gap >= 0 && gap <= DUP_FINAL_MS;
+        var sameText = st.finalText ? (normKey(alts[0] || '') === normKey(st.finalText)) : (alts.length === 0);
+        if (!(isLast && (!rapid || !sameText))) {
+          return { added: 0, miss: false, matchedText: null, duplicate: true, consumed: st.consumed };
+        }
+        resetSeg(st);   // 같은 인덱스를 재사용한 새 발화
+      }
       // 확정된 뒤 같은 인덱스에 다시 중간 결과가 오면(일부 브라우저의 인덱스 재사용) 새 발화로 본다
       if (!isFinal && st.finalSeen) resetSeg(st);
       if (!alts.length) {
         if (isFinal) { st.finalSeen = true; st.finalAt = tnow; st.finalText = ''; st.missDone = true; st.toks = {}; }
         return { added: 0, miss: false, matchedText: null, consumed: st.consumed };
       }
-      var maxCount = 0, bestText = null, effAny = [];
+      var maxCount = 0, bestText = null, bestCost = 1e9, effAny = [];
       for (var k = 0; k < alts.length; k++) {
         var toks = tokenize(alts[k], basic);
         st.toks[k] = toks.length;
@@ -266,8 +492,11 @@
         if (toks.length <= cut) continue;
         var eff = toks.slice(cut);
         if (eff.length > effAny.length) effAny = eff;
-        var c = countTokenMatches(targetTokens, eff, basic);
-        if (c > maxCount) { maxCount = c; bestText = alts[k]; }
+        var sc = scanMatches(targetTokens, eff, basic, lexicon);
+        // 같은 횟수면 근사 비용이 더 작은 후보(정확히 일치하는 후보)를 고른다 — top alt가 욕/오타여도 정확 후보를 표시
+        if (sc.count > maxCount || (sc.count === maxCount && sc.count > 0 && sc.cost < bestCost)) {
+          maxCount = sc.count; bestCost = sc.cost; bestText = alts[k];
+        }
       }
       var added = Math.max(0, maxCount - st.consumed);
       if (added > 0) st.consumed = maxCount;
@@ -278,7 +507,7 @@
           st.missDone = true;
           if (st.consumed === 0 && effAny.length > 0) {
             // 컷 이전 단어의 잔여 발화만 이어서 들어온 경우는 새 단어 오발음으로 세지 않는다
-            var stale = st.carry && tokensAllFrom(prevTokens, effAny, basic);
+            var stale = st.carry && tokensAllFrom(prevTokens, effAny, basic, lexicon);
             if (!stale) miss = true;
           }
         }
@@ -311,6 +540,8 @@
 
     return {
       reset: reset,
+      setLexicon: setLexicon,
+      getLexicon: getLexicon,
       beginWord: beginWord,
       completeWord: completeWord,
       feed: feed,
@@ -466,10 +697,15 @@
 
   return {
     HOMOPHONES: HOMOPHONES,
+    STRICT_PAIRS: STRICT_PAIRS,
     normalizeText: normalizeText,
     tokenize: tokenize,
     baseStem: baseStem,
     tokenEquals: tokenEquals,
+    fuzzyTokenEquals: fuzzyTokenEquals,
+    phoneticSeq: phoneticSeq,
+    phonoDist: phonoDist,
+    buildLexicon: buildLexicon,
     isMatch: isMatch,
     countTokenMatches: countTokenMatches,
     countMatches: countMatches,

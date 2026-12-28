@@ -422,6 +422,7 @@ input::placeholder { color: var(--ink-3); font-weight: 500; }
 }
 .heard.is-empty { color: var(--ink-3); font-weight: 500; font-size: 13px; }
 .heard.is-live { color: var(--brand-ink); }
+.heard.is-miss { color: var(--ink-2); font-weight: 600; }
 
 .mic-help {
   margin-top: 10px; padding: 13px 15px; border-radius: var(--r-sm);
