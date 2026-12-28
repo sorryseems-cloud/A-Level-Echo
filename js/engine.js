@@ -336,7 +336,7 @@
    * 세션 단어 목록을 뽑는다.
    * @param {Array} allWords 전체 단어
    * @param {number} startDay
-   * @param {number} dayCount 5 | 10
+   * @param {number} dayCount 1 | 5 | 10
    * @param {boolean} demo true면 startDay의 첫 demoCount단어만 (기본 3)
    * @param {number} [demoCount] 시범 모드 단어 수 (1~10, 기본 3)
    */

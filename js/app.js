@@ -257,7 +257,7 @@
   function loadLast() {
     var last = lsGet(LS.last, null);
     if (!last) return;
-    if (last.dayCount === 5 || last.dayCount === 10) state.dayCount = last.dayCount;
+    if (last.dayCount === 1 || last.dayCount === 5 || last.dayCount === 10) state.dayCount = last.dayCount;
     if (last.bookId) {
       var b = state.books.find(function (x) { return x.id === last.bookId; });
       if (b) state.book = b;
@@ -981,7 +981,7 @@
     }
     if (p.get('days')) {
       var dd = parseInt(p.get('days'), 10);
-      if (dd === 5 || dd === 10) { state.dayCount = dd; info.hasDays = true; }
+      if (dd === 1 || dd === 5 || dd === 10) { state.dayCount = dd; info.hasDays = true; }
       else if (dd >= 1) { state.dayCount = dd >= 10 ? 10 : 5; info.hasDays = true; }
     }
     if (p.get('demo') === '1' || p.get('demo') === 'true') { state.demo = true; state.demoCount = 3; }
@@ -1063,7 +1063,8 @@
     }
     // v1.2.0 : 오늘 범위(자동 진도) — 없으면 배정의 시작 DAY 그대로
     var todayStart = (typeof a.todayStartDay === 'number' && a.todayStartDay > 0) ? a.todayStartDay : (a.startDay || 1);
-    var todayDays = (a.todayDays === 5 || a.todayDays === 10) ? a.todayDays : ((a.days === 5 || a.days === 10) ? a.days : state.dayCount);
+    // v1.4.2 : 하루 DAY 수 1 DAY 배정도 그대로 반영한다 (1 · 5 · 10)
+    var todayDays = (a.todayDays === 1 || a.todayDays === 5 || a.todayDays === 10) ? a.todayDays : ((a.days === 1 || a.days === 5 || a.days === 10) ? a.days : state.dayCount);
     if (book) {
       state.startDay = E.clampInt(todayStart, 1, book.dayCount);
     } else {
@@ -3692,7 +3693,7 @@
     });
     $('#btnDemo').addEventListener('click', function () {
       state.demo = !state.demo;
-      if (state.demo && state.dayCount !== 5 && state.dayCount !== 10) state.dayCount = 10;
+      if (state.demo && state.dayCount !== 1 && state.dayCount !== 5 && state.dayCount !== 10) state.dayCount = 10;
       syncDemoButton();
       refreshRangeSummary();
     });

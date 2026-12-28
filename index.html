@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="assets/echo-logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<link rel="stylesheet" href="css/style.css?v=1.4.1">
+<link rel="stylesheet" href="css/style.css?v=1.4.2">
 </head>
 <body class="in-setup">
 <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -97,7 +97,7 @@
 
       <!-- 교사 테스트용 범위 편집 (평소엔 숨김 · 교사용 설정에서 잠금 해제 시에만 표시) -->
       <div class="range-editor" id="rangeEditor" hidden>
-        <p class="re-note">교사 테스트 모드 — 단어장·시작 DAY·5/10 DAY를 직접 설정합니다.</p>
+        <p class="re-note">교사 테스트 모드 — 단어장·시작 DAY·1/5/10 DAY를 직접 설정합니다.</p>
         <div class="field">
           <label for="bookSelect">단어장</label>
           <select id="bookSelect" aria-describedby="bookHint"></select>
@@ -109,6 +109,7 @@
           <div class="range-row">
             <select id="startDaySelect" aria-label="시작 DAY"></select>
             <div class="seg" role="group" aria-labelledby="rangeLabel" id="daysSeg">
+              <button type="button" data-days="1">1 DAY</button>
               <button type="button" data-days="5">5 DAY</button>
               <button type="button" data-days="10" class="on">10 DAY</button>
             </div>
@@ -478,7 +479,7 @@
           <input type="checkbox" class="switch" id="optUnlock">
         </label>
         <label class="opt-row switch-row">
-          <div><strong>범위 직접 설정 (교사 테스트용)</strong><small>단어장 · 시작 DAY · 5/10 DAY를 직접 골라 시험합니다</small></div>
+          <div><strong>범위 직접 설정 (교사 테스트용)</strong><small>단어장 · 시작 DAY · 1/5/10 DAY를 직접 골라 시험합니다</small></div>
           <input type="checkbox" class="switch" id="optTeacherRange">
         </label>
       </div>
@@ -597,8 +598,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/config.js?v=1.4.1"></script>
-<script src="js/engine.js?v=1.4.1"></script>
-<script src="js/app.js?v=1.4.1"></script>
+<script src="js/config.js?v=1.4.2"></script>
+<script src="js/engine.js?v=1.4.2"></script>
+<script src="js/app.js?v=1.4.2"></script>
 </body>
 </html>
