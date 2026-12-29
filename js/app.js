@@ -28,7 +28,8 @@
     records: 'alevel-echo:records:v1',
     last: 'alevel-echo:last:v1',
     call: 'alevel-echo:call:v1',
-    makeup: 'alevel-echo:makeup:v1'
+    makeup: 'alevel-echo:makeup:v1',
+    randomDay: 'alevel-echo:random-day:v1'   // v1.5.1: 랜덤 DAY 테스트 — 최근에 뽑은 DAY 기록(연속 중복 방지)
   };
   /* 현재 탭 세션에만 유지 (탭을 닫으면 자동 잠금/로그아웃) */
   var SS = {
@@ -94,7 +95,9 @@
     silence: { lastAt: 0, thresholdMs: SILENCE_NOTICE_MS, shown: false, count: 0 },
     review: { active: false, words: [], idx: 0 },   // 취약 단어 복습 단계
     passTarget: 5,              // 현재 단어 통과 목표 (본 DAY 5회 · 복습 3회)
-    weakWords: []               // 본 DAY 에서 오발음 WEAK_THRESHOLD 이상 난 단어 목록
+    weakWords: [],              // 본 DAY 에서 오발음 WEAK_THRESHOLD 이상 난 단어 목록
+    // v1.5.1 🎲 랜덤 DAY 테스트 모드 (config.js RANDOM_DAY_TEST_MODE)
+    randomDayTest: { enabled: CFG.RANDOM_DAY_TEST_MODE === true, day: null, prevDay: null, totalDays: null, recent: [], pending: false, rolls: [] }
   };
 
   /* 테스트·검증용 진단 객체 (화면에는 영향 없음) */
@@ -116,7 +119,7 @@
     isUnlocked: function () { return isTeacherUnlocked(); },
     isManualActive: function () { return isManualActive(); }
   };
-  window.__echo.config = { stage: STAGE, weakThreshold: WEAK_THRESHOLD, weakReviewPasses: WEAK_REVIEW_PASSES, silenceNoticeMs: SILENCE_NOTICE_MS, pinMin: TEACHER_PIN_MIN, pinMax: TEACHER_PIN_MAX };
+  window.__echo.config = { stage: STAGE, weakThreshold: WEAK_THRESHOLD, weakReviewPasses: WEAK_REVIEW_PASSES, silenceNoticeMs: SILENCE_NOTICE_MS, pinMin: TEACHER_PIN_MIN, pinMax: TEACHER_PIN_MAX, randomDayTestMode: CFG.RANDOM_DAY_TEST_MODE === true };
 
   /* ============================================================
      유틸
@@ -691,6 +694,9 @@
       st.textContent = parts.join(' · ');
       st.classList.toggle('warn', !!state.weekendRequired);
     }
+    // v1.5.1: 랜덤 DAY 테스트 모드 표시 (배정을 받아 랜덤 DAY가 잡힌 경우에만 · 작은 배지)
+    var rt = $('#assignRandomTag');
+    if (rt) rt.hidden = !(randomDayTestOn() && state.assignment && state.randomDayTest && state.randomDayTest.day);
   }
 
   function renderMakeupUI() {
@@ -1049,8 +1055,147 @@
     });
   }
 
+  /* ============================================================
+     v1.5.1 🎲 랜덤 DAY 테스트 모드 (config.js RANDOM_DAY_TEST_MODE)
+     - 테스트 기간: 로그인(auth) · 새로고침 · '다시 하기' 때마다 배정 단어장에서 무작위 DAY 1개(todayDays=1)
+     - 직전에 뽑은 DAY(최근 5개)는 피해서 연속 중복을 줄인다 (localStorage LS.randomDay)
+     - 음독(read)을 진행하는 도중에는 DAY를 바꾸지 않는다
+     - 스위치를 false 로 바꾸면 시트 진도(todayStartDay / todayDays) 그대로 복귀
+     ============================================================ */
+  function randomDayTestOn() { return CFG.RANDOM_DAY_TEST_MODE === true; }
+
+  function randomDayLogKey(name, bookName, versionName) {
+    return [String(name || ''), String(bookName || ''), String(versionName || '')].join('|');
+  }
+  function readRandomDayLog(key) {
+    var log = lsGet(LS.randomDay, null);
+    if (!log || typeof log !== 'object' || log.key !== key || !Array.isArray(log.recent)) return [];
+    return log.recent.filter(function (x) { return typeof x === 'number' && x > 0; });
+  }
+  function writeRandomDayLog(key, recent) {
+    lsSet(LS.randomDay, { key: key, recent: recent, at: Date.now() });
+  }
+
+  /** 1..totalDays 중 최근에 뽑지 않은 DAY 하나를 무작위로 (후보가 없으면 전체에서) */
+  function pickRandomDay(totalDays, recent, rng) {
+    totalDays = parseInt(totalDays, 10) || 0;
+    if (totalDays < 1) return 0;
+    if (totalDays === 1) return 1;
+    rng = rng || Math.random;
+    var skip = {};
+    (recent || []).forEach(function (d) { if (d >= 1 && d <= totalDays) skip[d] = 1; });
+    var pool = [];
+    for (var d = 1; d <= totalDays; d++) if (!skip[d]) pool.push(d);
+    if (!pool.length) { for (var e = 1; e <= totalDays; e++) pool.push(e); }
+    var k = Math.floor(rng() * pool.length);
+    if (!(k >= 0)) k = 0;
+    if (k >= pool.length) k = pool.length - 1;
+    return pool[k];
+  }
+
+  /** 랜덤 DAY 1개를 뽑아 state.randomDayTest 와 최근 기록에 반영. 반환: 고른 DAY(불가하면 0) */
+  function rollRandomDayTest(totalDays, reason, logKey) {
+    if (!randomDayTestOn()) return 0;
+    totalDays = parseInt(totalDays, 10) || 0;
+    if (totalDays < 1) return 0;
+    var recentOld = readRandomDayLog(logKey);
+    var keep = Math.min(5, Math.max(0, totalDays - 2));   // 최근 5개 회피 (작은 단어장은 totalDays-2)
+    var day = pickRandomDay(totalDays, recentOld, Math.random);
+    if (!day) return 0;
+    var prev = state.randomDayTest ? state.randomDayTest.day : null;
+    var recent = [day].concat(recentOld.filter(function (x) { return x !== day; })).slice(0, keep);
+    writeRandomDayLog(logKey, recent);
+    state.randomDayTest = {
+      enabled: true, day: day, prevDay: prev, totalDays: totalDays, recent: recent,
+      pending: !(state.books && state.books.length),
+      rolls: ((state.randomDayTest && state.randomDayTest.rolls) || []).concat([{ t: Date.now(), day: day, prev: prev, totalDays: totalDays, reason: reason || '' }])
+    };
+    debug.events.push({ t: Date.now(), e: 'randomday:roll', day: day, prev: prev, totalDays: totalDays, reason: reason || '' });
+    return day;
+  }
+
+  /** v1.5.1: 배정을 받으면 오늘 범위를 무작위 DAY 1개로 바꾼 사본을 돌려준다 (음독 중에는 그대로) */
+  function withRandomDayTest(a) {
+    if (!randomDayTestOn()) return a;
+    if (state.phase === 'read' && !state.finished) return a;   // 음독 진행 중 → DAY 고정
+    var book = E.resolveBook(state.books, a.book, a.version);
+    var total = Number(a.totalDays) || (book && book.dayCount) || 0;
+    if (!(total > 0)) return a;
+    var logKey = randomDayLogKey(a.name || state.name, a.book, a.version);
+    var day = rollRandomDayTest(total, 'assignment', logKey);
+    if (!day) return a;
+    var copy = {};
+    Object.keys(a).forEach(function (k) { copy[k] = a[k]; });
+    copy.todayStartDay = day;
+    copy.todayEndDay = day;
+    copy.todayDays = 1;
+    copy.todayRangeText = 'DAY ' + day;
+    copy.todayWrapped = false;
+    copy.randomDayTest = true;
+    return copy;
+  }
+
+  /** 책 목록이 늦게 도착했을 때(새로고침 직후 부팅) 미뤄 둔 랜덤 DAY 를 다시 반영 */
+  function reapplyPendingRandomDay() {
+    var rd = state.randomDayTest;
+    if (!rd || !rd.pending || !rd.day) return false;
+    var book = state.book || currentBook();
+    var day = rd.day;
+    if (book) day = E.clampInt(day, 1, book.dayCount);
+    state.startDay = day;
+    state.dayCount = 1;
+    rd.day = day;
+    rd.pending = false;
+    if (state.assignment) {
+      state.assignment.todayStartDay = day;
+      state.assignment.todayDays = 1;
+      state.assignment.todayRangeText = 'DAY ' + day;
+    }
+    if ($('#startDaySelect')) $('#startDaySelect').value = String(day);
+    syncDaysSeg();
+    debug.events.push({ t: Date.now(), e: 'randomday:apply-pending', day: day });
+    return true;
+  }
+
+  /** 부팅 시 배정은 받았는데 책 목록이 아직 없어 못 붙인 단어장을, 책 목록 도착 후 다시 붙인다 */
+  function syncAssignmentBookAfterLoad() {
+    var a = state.assignment;
+    if (!a || !a.bookName || !state.books || !state.books.length) return false;
+    var book = E.resolveBook(state.books, a.bookName, a.versionName);
+    if (!book) return false;
+    if (state.book && state.book.id === book.id) return false;
+    state.book = book;
+    if ($('#bookSelect')) $('#bookSelect').value = book.id;
+    updateBookHint();
+    return true;
+  }
+
+  /** '다시 하기' — 같은 배정 단어장에서 새 랜덤 DAY 1개를 다시 뽑는다 (음독 중에는 안 바뀜) */
+  function rerollRandomDayFromState(reason) {
+    if (!randomDayTestOn()) return 0;
+    if (state.phase === 'read' && !state.finished) return 0;
+    var a = state.assignment;
+    if (!a) return 0;
+    var book = state.book || currentBook();
+    var total = (book && book.dayCount) || Number(a.totalDays) || 0;
+    if (!(total > 0)) return 0;
+    var logKey = randomDayLogKey(state.name, a.bookName || (book && book.book), a.versionName || (book && book.version));
+    var day = rollRandomDayTest(total, reason || 'again', logKey);
+    if (!day) return 0;
+    if (book) day = E.clampInt(day, 1, book.dayCount);
+    state.startDay = day;
+    state.dayCount = 1;
+    a.todayStartDay = day;
+    a.todayDays = 1;
+    a.todayRangeText = 'DAY ' + day;
+    if ($('#startDaySelect')) $('#startDaySelect').value = String(day);
+    syncDaysSeg();
+    return day;
+  }
+
   function applyAssignment(a) {
     if (!a) return false;
+    if (randomDayTestOn()) a = withRandomDayTest(a);
     if (a.name) { state.name = a.name; $('#nameInput').value = a.name; }
     if (a.school) { state.school = a.school; $('#schoolInput').value = a.school; }
     if (a.grade) { state.grade = String(a.grade); $('#gradeInput').value = String(a.grade); }
@@ -1081,7 +1226,10 @@
       todayRangeText: a.todayRangeText || '',
       todayStartDay: state.startDay,
       todayDays: state.dayCount,
-      row: a.row || null
+      row: a.row || null,
+      // v1.5.1: 랜덤 DAY 테스트 — 다시 뽑을 때 같은 단어장인지 가릴 키
+      bookName: a.book || (book ? book.book : ''),
+      versionName: a.version || (book ? book.version : '')
     };
     state.makeupAllowed = a.makeupAllowed || null;
     state.missedList = Array.isArray(a.missedList) ? a.missedList : [];
@@ -3896,11 +4044,21 @@
       sendRecordWhenIdle(state.lastRecord).then(function () { renderCallSaveCard(state.lastRecord); });
     });
     $('#btnAgain').addEventListener('click', function () {
+      // v1.5.1: 랜덤 DAY 테스트 모드 — '다시 하기'면 같은 단어장에서 새 DAY 1개를 다시 뽑는다
+      rerollRandomDayFromState('again');
       setScreen('setup');
       refreshRangeSummary();
     });
     $('#btnNewStudent').addEventListener('click', function () {
+      // v1.5.1: '다른 학생' = 로그아웃 — 탭 세션의 학생 인증을 지워 다시 로그인하게 한다 (랜덤 DAY도 새로 뽑힘)
+      clearStudentSession();
+      state.auth = { status: 'none', name: '', code: '', token: '', message: '' };
+      state.assignment = null;
+      state.assignLoaded = false;
+      if (state.randomDayTest) state.randomDayTest.day = null;
+      syncCodeField();
       $('#nameInput').value = '';
+      if ($('#codeInput')) $('#codeInput').value = '';
       $('#schoolInput').value = '';
       $('#gradeInput').value = '';
       $('#teacherInput').value = '';
@@ -4053,11 +4211,13 @@
       state.books = books;
       loadLast();
       populateBookSelect();
+      syncAssignmentBookAfterLoad();
       populateStartDay();
       syncDaysSeg();
       syncDemoButton();
 
       var info = applyUrlParams();
+      reapplyPendingRandomDay();
       if (!isTeacherUnlocked()) state.settings.manual = false;   // URL direct 조작 방어 (이중 확인)
       syncOptionUI();
       syncDaysSeg();

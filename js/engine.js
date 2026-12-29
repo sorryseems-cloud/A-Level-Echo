@@ -231,6 +231,71 @@
     return { v: v, c: seq.length - v };
   }
 
+  /* ---------- 쪼개진 인식(v1.5.1) — 한 단어가 2개 이상 토큰으로 쪼개져 인식된 경우 ----------
+     discover ← this cover / dis cover / the scover (d·t ↔ th 는 phoneticSeq 에서 모두 T)
+       · basic 전용 · 목표는 한 토큰(단어) · 들린 쪽은 2토큰 이상의 '이웃한 토큰 뭉치'
+       · 공백을 지운 뭉치의 음소 계열열이 목표 단어와 '정확히' 같을 때만 통과(편집거리 0)
+         — 한 글자라도 다르면 거부: cover · this · recover · go over · set up …
+       · 뭉친 철자가 교재의 '다른 단어'면 거부(lexicon). 목표와 같은 철자(dis+cover)는 허용
+         — 조각 각각이 교재 단어(this·cover)여도 된다: 쪼개진 경우이므로 조각 단위 차단은 하지 않는다
+       · STRICT_PAIRS(최소대립쌍)·아나그램(다른 철자 같은 글자) 거부 */
+  var SPLIT_MAX_TOKENS = 4;     // dis·c·o·ver 처럼 잘게 쪼개진 경우까지
+  var SPLIT_LEN_SLACK = 3;      // 뭉친 철자 길이 허용 오차(th↔d, ph↔f, x→ks …)
+
+  /** 들린 토큰 start 위치에서 시작해 목표 단어와 '정확히' 음운 동치인 토큰 뭉치 길이(2~4). 없으면 0
+      targetToken·heardTokens 는 basic 동음이의 매핑 전의 '원 철자' 토큰을 넘긴다
+      (매핑이 철자를 바꿔 공백 제거 비교가 틀어지는 것 방지 — 예: air plane 의 plane→plain) */
+  function splitSpanMatch(targetToken, heardTokens, start, lex) {
+    if (!targetToken || targetToken.length < 3 || !/^[a-z]+$/.test(targetToken)) return 0;
+    var pt = phoneticSeq(targetToken);
+    if (!pt.length) return 0;
+    var n = heardTokens.length;
+    var joined = '';
+    for (var j = start; j < n && (j - start) < SPLIT_MAX_TOKENS; j++) {
+      var tk = heardTokens[j];
+      if (!tk || !/^[a-z]+$/.test(tk)) break;
+      joined += tk;
+      if (j === start) continue;
+      if (joined.length > targetToken.length + SPLIT_LEN_SLACK) break;
+      if (joined.length < targetToken.length - SPLIT_LEN_SLACK) continue;
+      if (joined === targetToken) return j - start + 1;
+      if ((HOMOPHONES[joined] || joined) === (HOMOPHONES[targetToken] || targetToken)) return j - start + 1;   // break ← br eak (동음이의 표기)
+      if (STRICT_PAIRS[targetToken + '|' + joined] || STRICT_PAIRS[joined + '|' + targetToken]) continue;
+      if (lex && lex[joined]) continue;
+      if (sortedLetters(targetToken) === sortedLetters(joined)) continue;
+      var pj = phoneticSeq(joined);
+      if (pj.length !== pt.length) continue;
+      var same = true;
+      for (var k = 0; k < pt.length; k++) { if (pt[k] !== pj[k]) { same = false; break; } }
+      if (!same) continue;
+      if (lex && lexiconHasOtherPhoneWord(lex, pj, targetToken)) continue;
+      return j - start + 1;
+    }
+    return 0;
+  }
+
+  /** lexicon 안에 같은 음소 계열열을 가진 '다른' 교재 단어가 있는지
+      (v1.5.1 쪼개진 인식 우회 차단: 같은 소리 다른 교재 단어 adapt ↔ adopt 가 있을 때 athopt 같은 변형 분할 금지) */
+  function lexiconHasOtherPhoneWord(lex, phoneArr, targetToken) {
+    var idx = lex.__phoneIndex;
+    if (!idx) {
+      idx = Object.create(null);
+      for (var k in lex) {
+        if (!Object.prototype.hasOwnProperty.call(lex, k)) continue;
+        if (k === '__phoneIndex' || !/^[a-z]+$/.test(k)) continue;
+        var pk = phoneticSeq(k).join('');
+        if (!idx[pk]) idx[pk] = [];
+        idx[pk].push(k);
+      }
+      try { Object.defineProperty(lex, '__phoneIndex', { value: idx, enumerable: false, configurable: true }); }
+      catch (e) { lex.__phoneIndex = idx; }
+    }
+    var arr = idx[phoneArr.join('')];
+    if (!arr) return false;
+    for (var i = 0; i < arr.length; i++) if (arr[i] !== targetToken) return true;
+    return false;
+  }
+
   /** 근사(음운) 매칭: strict/lexicon 규칙과 무관한 순수 음운 비교 */
   function fuzzyTokenEquals(a, b) {
     if (a === b) return true;
@@ -318,8 +383,13 @@
 
     // 2) 기본: 들린 말 안에 목표 단어(구)가 순서대로 들어 있으면 통과
     if (t.length === 1) {
-      // 한 단어 목표는 heard 토큰 하나와만 비교 (page ≠ age)
+      // 한 단어 목표는 heard 토큰 하나와 비교 (page ≠ age) — v1.5.1: 여러 토큰으로 쪼개진 경우도 통과
       for (var i = 0; i < h.length; i++) if (tokenEquals(t[0], h[i], true, lex)) return true;
+      var tRaw = tokenize(target, false);       // 원 철자 토큰 (쪼개진 인식 비교용)
+      var hRaw = tokenize(heard, false);
+      for (var si = 0; si < hRaw.length; si++) {
+        if (splitSpanMatch(tRaw[0], hRaw, si, lex) > 1) return true;
+      }
       return false;
     }
     return containsInOrder(h, t, true, lex);
@@ -337,15 +407,30 @@
     return d >= PHONO_INF ? 0 : d;
   }
 
-  function scanMatches(targetTokens, heardTokens, basic, lex) {
+  function scanMatches(targetTokens, heardTokens, basic, lex, targetRawTokens, heardRawTokens) {
     var count = 0, cost = 0;
     if (!targetTokens.length || !heardTokens.length) return { count: 0, cost: 0 };
     if (targetTokens.length === 1) {
-      for (var i = 0; i < heardTokens.length; i++) {
-        if (tokenEquals(targetTokens[0], heardTokens[i], basic, lex)) {
+      var t0 = targetTokens[0];
+      var t0raw = (targetRawTokens && targetRawTokens.length === 1) ? targetRawTokens[0] : t0;
+      var heardRaw = (heardRawTokens && heardRawTokens.length === heardTokens.length) ? heardRawTokens : heardTokens;
+      var hi = 0;
+      while (hi < heardTokens.length) {
+        if (tokenEquals(t0, heardTokens[hi], basic, lex)) {
           count++;
-          cost += tokenPairCost(targetTokens[0], heardTokens[i], basic, lex);
+          cost += tokenPairCost(t0, heardTokens[hi], basic, lex);
+          hi++;
+          continue;
         }
+        // v1.5.1: 한 단어가 여러 토큰으로 쪼개져 인식된 경우 (discover ← this cover)
+        var span = basic ? splitSpanMatch(t0raw, heardRaw, hi, lex) : 0;
+        if (span > 1) {
+          count++;
+          cost += tokenPairCost(t0raw, heardRaw.slice(hi, hi + span).join(''), basic, lex);
+          hi += span;
+          continue;
+        }
+        hi++;
       }
       return { count: count, cost: cost };
     }
@@ -361,21 +446,32 @@
   }
 
   /** 들린 토큰 안에서 목표 토큰열이 몇 번 나왔는지 (한 단어는 토큰 개수, 구는 겹치지 않게 순서대로) */
-  function countTokenMatches(targetTokens, heardTokens, basic, lex) {
-    return scanMatches(targetTokens, heardTokens, basic, lex).count;
+  function countTokenMatches(targetTokens, heardTokens, basic, lex, targetRawTokens, heardRawTokens) {
+    return scanMatches(targetTokens, heardTokens, basic, lex, targetRawTokens, heardRawTokens).count;
   }
 
   /** 들린 텍스트 안에 목표 단어(또는 구)가 몇 번 나왔는지 — isMatch와 같은 판정 규칙을 그대로 쓴다 */
   function countMatches(target, heard, mode, lex) {
     var basic = mode !== 'strict';
-    return countTokenMatches(tokenize(target, basic), tokenize(heard, basic), basic, lex);
+    var t = tokenize(target, basic), h = tokenize(heard, basic);
+    if (!basic) return countTokenMatches(t, h, false, lex);
+    return countTokenMatches(t, h, true, lex, tokenize(target, false), tokenize(heard, false));
   }
 
-  function tokensAllFrom(prevTokens, tokens, basic, lex) {
+  function tokensAllFrom(prevTokens, tokens, basic, lex, prevRawTokens, tokensRaw) {
     if (!prevTokens.length || !tokens.length) return false;
+    var tRaw = (tokensRaw && tokensRaw.length === tokens.length) ? tokensRaw : tokens;
+    var pRaw = (prevRawTokens && prevRawTokens.length === prevTokens.length) ? prevRawTokens : prevTokens;
     for (var i = 0; i < tokens.length; i++) {
       var ok = false;
       for (var j = 0; j < prevTokens.length; j++) if (tokenEquals(prevTokens[j], tokens[i], basic, lex)) { ok = true; break; }
+      if (!ok && basic) {
+        // v1.5.1: 이전 단어가 여러 토큰으로 쪼개져 들어온 잔여 발화(discover ← this cover)도 이전 단어 몫
+        for (var p = 0; p < prevTokens.length; p++) {
+          var span = splitSpanMatch(pRaw[p], tRaw, i, lex);
+          if (span > 1) { i += span - 1; ok = true; break; }
+        }
+      }
       if (!ok) return false;
     }
     return true;
@@ -397,7 +493,9 @@
   function createWordCounter() {
     var segs = {};
     var targetTokens = [];
+    var targetRawTokens = [];   // v1.5.1: 동음이의 매핑 전 원 철자 토큰 (쪼개진 인식 비교용)
     var prevTokens = [];
+    var prevRawTokens = [];
     var basic = true;
     var lexicon = null;     // 교재 단어 맵(buildLexicon) — 근사 매칭에서 '다른 단어' 차단
 
@@ -420,7 +518,7 @@
     }
     function normKey(s) { return normalizeText(s || ''); }
 
-    function reset() { segs = {}; targetTokens = []; prevTokens = []; basic = true; }
+    function reset() { segs = {}; targetTokens = []; targetRawTokens = []; prevTokens = []; prevRawTokens = []; basic = true; }
 
     function setLexicon(wordsOrMap) {
       if (wordsOrMap === null || wordsOrMap === undefined) { lexicon = null; return; }
@@ -434,6 +532,7 @@
     function beginWord(target, mode) {
       basic = mode !== 'strict';
       targetTokens = tokenize(target, basic);
+      targetRawTokens = basic ? tokenize(target, false) : targetTokens;
       var keys = Object.keys(segs);
       for (var i = 0; i < keys.length; i++) {
         segs[keys[i]].consumed = 0;
@@ -443,6 +542,7 @@
 
     function completeWord() {
       prevTokens = targetTokens.slice();
+      prevRawTokens = targetRawTokens.slice();
       var keys = Object.keys(segs);
       for (var i = 0; i < keys.length; i++) {
         var st = segs[keys[i]];
@@ -484,15 +584,17 @@
         if (isFinal) { st.finalSeen = true; st.finalAt = tnow; st.finalText = ''; st.missDone = true; st.toks = {}; }
         return { added: 0, miss: false, matchedText: null, consumed: st.consumed };
       }
-      var maxCount = 0, bestText = null, bestCost = 1e9, effAny = [];
+      var maxCount = 0, bestText = null, bestCost = 1e9, effAny = [], effAnyRaw = [];
       for (var k = 0; k < alts.length; k++) {
         var toks = tokenize(alts[k], basic);
+        var toksRaw = basic ? tokenize(alts[k], false) : toks;
         st.toks[k] = toks.length;
         var cut = st.cuts[k] || 0;
         if (toks.length <= cut) continue;
         var eff = toks.slice(cut);
-        if (eff.length > effAny.length) effAny = eff;
-        var sc = scanMatches(targetTokens, eff, basic, lexicon);
+        var effRaw = toksRaw.slice(cut);
+        if (eff.length > effAny.length) { effAny = eff; effAnyRaw = effRaw; }
+        var sc = scanMatches(targetTokens, eff, basic, lexicon, targetRawTokens, effRaw);
         // 같은 횟수면 근사 비용이 더 작은 후보(정확히 일치하는 후보)를 고른다 — top alt가 욕/오타여도 정확 후보를 표시
         if (sc.count > maxCount || (sc.count === maxCount && sc.count > 0 && sc.cost < bestCost)) {
           maxCount = sc.count; bestCost = sc.cost; bestText = alts[k];
@@ -507,7 +609,7 @@
           st.missDone = true;
           if (st.consumed === 0 && effAny.length > 0) {
             // 컷 이전 단어의 잔여 발화만 이어서 들어온 경우는 새 단어 오발음으로 세지 않는다
-            var stale = st.carry && tokensAllFrom(prevTokens, effAny, basic, lexicon);
+            var stale = st.carry && tokensAllFrom(prevTokens, effAny, basic, lexicon, prevRawTokens, effAnyRaw);
             if (!stale) miss = true;
           }
         }
@@ -703,6 +805,7 @@
     baseStem: baseStem,
     tokenEquals: tokenEquals,
     fuzzyTokenEquals: fuzzyTokenEquals,
+    splitSpanMatch: splitSpanMatch,
     phoneticSeq: phoneticSeq,
     phonoDist: phonoDist,
     buildLexicon: buildLexicon,

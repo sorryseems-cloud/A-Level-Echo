@@ -181,6 +181,12 @@ body.in-setup .wrap { padding-top: 10px; }
 .al-range { display: flex; align-items: baseline; gap: 9px; margin-top: 9px; flex-wrap: wrap; }
 .al-range-k { font-size: 12.5px; font-weight: 800; color: var(--ink-2); letter-spacing: .02em; }
 .al-range-v { font-size: 29px; font-weight: 800; letter-spacing: -.02em; color: var(--brand-ink); line-height: 1.1; }
+/* v1.5.1: 랜덤 DAY 테스트 모드 표시 — 작고 담백하게 */
+.al-random-tag {
+  display: inline-flex; align-items: center; padding: 3px 8px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-3);
+  font-size: 11px; font-weight: 800; letter-spacing: .01em; white-space: nowrap;
+}
 .al-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 13.5px; font-weight: 700; color: var(--ink-2); }
 .al-meta .dot { color: var(--line-2); }
 .al-stats { margin-top: 9px; font-size: 12.5px; font-weight: 800; color: var(--ink-3); }

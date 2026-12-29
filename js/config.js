@@ -33,7 +33,14 @@ window.ECHO_CONFIG = {
   SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
-  APP_VERSION: "1.5.0",
+  APP_VERSION: "1.5.1",
+
+  // v1.5.1 🎲 랜덤 DAY 테스트 모드 (테스트 기간 전용 스위치)
+  //   • true : 로그인(auth)·새로고침·'다시 하기' 때마다 배정 단어장에서 무작위 DAY 1개를 뽑아
+  //            오늘 범위를 그 DAY(1 DAY)로 잡는다. (음독 진행 중에는 DAY 고정 · 직전에 뽑은 DAY는 피함)
+  //   • false: 시트 배정의 원래 진도(todayStartDay / todayDays) 모드로 즉시 복귀.
+  //   ※ 정식 오픈 때 false 로 바꾸고 배포하면 됩니다. (앱 코드 수정 불필요)
+  RANDOM_DAY_TEST_MODE: true,
 
   // v1.4.0 보안 2단계 스위치 (1 = 전환 중 · 2 = 전용코드 인증 + 비공개 단어 전용)
   // v1.4.1: 2 = 최종 운영 (전용코드 인증 + 비공개 단어 API 전용 · 공개 data/*.json 없음)
