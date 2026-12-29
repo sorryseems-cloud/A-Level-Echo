@@ -686,7 +686,9 @@
     if (st) {
       var hasInfo = !!state.assignment || state.weekMissed > 0 || state.weekendRequired;
       var parts = [];
-      if (hasInfo) {
+      // v1.5.2: 랜덤 DAY 테스트 기간에는 '이번 주 미완료 N회 · 주말 등원 대상' 도 숨긴다
+      //   (시트 진도 기준 수치라 랜덤 DAY 와 같이 보이면 혼란 · 값은 그대로 보존, 스위치 false 면 즉시 복귀)
+      if (hasInfo && !randomDayTestOn()) {
         parts.push('이번 주 미완료 ' + (state.weekMissed || 0) + '회');
         if (state.weekendRequired) parts.push('주말 등원 대상');
       }
@@ -702,8 +704,12 @@
   function renderMakeupUI() {
     var card = $('#makeupCard'), cap = $('#makeupCap'), btn = $('#btnMakeup'), desc = $('#makeupDesc');
     if (!card) return;
+    // v1.5.2: 랜덤 DAY 테스트 기간(RANDOM_DAY_TEST_MODE: true)에는 '어제 보충' 카드·안내를 숨긴다.
+    //   · 서버에서 받은 makeupAllowed / missedList / weekMissed 값은 지우지 않는다 — 렌더링만 막는다.
+    //   · 스위치를 false 로 바꾸면 아래 조건이 그대로 풀려 카드·버튼·안내가 100% 되살아난다.
+    var hideByTest = randomDayTestOn();
     var mk = state.makeupAllowed;
-    var show = !!(mk && !state.makeupDoneToday);
+    var show = !!(mk && !state.makeupDoneToday && !hideByTest);
     card.hidden = !show;
     if (show) {
       btn.textContent = '밀린 범위 보충하기 (어제 ' + mk.rangeText + ')';
@@ -711,8 +717,8 @@
     }
     var older = (state.olderMissed || []).length;
     if (cap) {
-      cap.hidden = older === 0;
-      if (older > 0) cap.textContent = '이틀 전 이전 밀린 분량은 보충할 수 없어요.';
+      cap.hidden = hideByTest || older === 0;
+      if (!hideByTest && older > 0) cap.textContent = '이틀 전 이전 밀린 분량은 보충할 수 없어요.';
     }
   }
 
@@ -737,6 +743,7 @@
 
   /* 어제 하루치 보충 시작 */
   function onMakeupClick() {
+    if (randomDayTestOn()) return;   // v1.5.2: 테스트 기간에는 보충 진입 차단 (카드·버튼도 숨김)
     readStudentFields();
     if (!state.name) {
       showToast('학생 이름을 입력해 주세요');
@@ -755,6 +762,7 @@
     startMakeupNow();
   }
   function startMakeupNow() {
+    if (randomDayTestOn()) return;   // v1.5.2: 테스트 기간에는 보충 세션 진입 차단
     var mk = state.makeupAllowed;
     if (!mk || state.makeupDoneToday) return;
     var book = currentBook();

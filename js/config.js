@@ -33,12 +33,14 @@ window.ECHO_CONFIG = {
   SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
-  APP_VERSION: "1.5.1",
+  APP_VERSION: "1.5.2",
 
   // v1.5.1 🎲 랜덤 DAY 테스트 모드 (테스트 기간 전용 스위치)
   //   • true : 로그인(auth)·새로고침·'다시 하기' 때마다 배정 단어장에서 무작위 DAY 1개를 뽑아
   //            오늘 범위를 그 DAY(1 DAY)로 잡는다. (음독 진행 중에는 DAY 고정 · 직전에 뽑은 DAY는 피함)
-  //   • false: 시트 배정의 원래 진도(todayStartDay / todayDays) 모드로 즉시 복귀.
+  //            v1.5.2: 테스트 기간에는 '어제 보충' 카드·버튼과 '이번 주 미완료 N회 · 주말 등원 대상' 안내도 숨긴다.
+  //   • false: 시트 배정의 원래 진도(todayStartDay / todayDays) 모드로 즉시 복귀 +
+  //            '어제 보충' 카드·버튼·안내와 '이번 주 미완료' 문구가 자동으로 100% 다시 보인다.
   //   ※ 정식 오픈 때 false 로 바꾸고 배포하면 됩니다. (앱 코드 수정 불필요)
   RANDOM_DAY_TEST_MODE: true,
 
