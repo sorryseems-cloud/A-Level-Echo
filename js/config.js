@@ -33,7 +33,10 @@ window.ECHO_CONFIG = {
   SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
-  APP_VERSION: "1.5.4",
+  APP_VERSION: "1.5.5",
+
+  // v1.5.5: 원장님이 고른 A안(레드 글래스 · 음파) 아이콘으로 홈 화면 아이콘 세트·첫 실행 스플래시·
+  //         헤더 아이콘·주요 CTA/배지/마이크 활성 링의 딥 크림슨~루비 톤을 통일. (기능·로직 변경 없음)
 
   // v1.5.4: '앱으로 설치하기' 버튼(PWA) — sw.js(최소 통과형 Service Worker · 캐시 없음) 등록으로
   //         안드로이드 Chrome 설치 프롬프트(beforeinstallprompt)를 띄우고, 설치된 앱(standalone)으로

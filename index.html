@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#C8102E">
+<meta name="theme-color" content="#9B0C23">
 <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0E1013" media="(prefers-color-scheme: dark)">
 <meta name="description" content="A-LEVEL ECHO — 에이레벨학원 워드마스터 5회 음독 카운트 & 확인 콜">
@@ -16,16 +16,26 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="assets/echo-logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<link rel="stylesheet" href="css/style.css?v=1.5.4">
+<link rel="stylesheet" href="css/style.css?v=1.5.5">
+<script>/* v1.5.5: 한 세션에 한 번만 스플래시 — 이미 봤으면 첫 페인트 전에 숨긴다 */try{if(sessionStorage.getItem('alevel-echo:splash-seen:v1')==='1')document.documentElement.classList.add('splash-skip');}catch(e){}</script>
 </head>
 <body class="in-setup">
+<!-- ══════════════ 첫 실행 스플래시 (v1.5.5 · 레드 글래스 · 음파 — 조작을 막지 않는다) ══════════════ -->
+<div class="splash" id="splashOverlay" aria-hidden="true">
+  <div class="splash-rings"><i></i><i></i><i></i><i></i></div>
+  <div class="splash-in">
+    <img class="splash-mark" src="assets/alevel-logo-white.png" alt="" width="132" height="132">
+    <p class="splash-kicker">WORDMASTER · 5 REPS</p>
+    <p class="splash-title">A-LEVEL <span>ECHO</span></p>
+  </div>
+</div>
 <a class="skip" href="#main">본문으로 건너뛰기</a>
 
 <!-- ══════════════ 상단 헤더 (공식 로고) ══════════════ -->
 <header class="topbar">
   <div class="topbar-in">
     <div class="brand">
-      <span class="brand-mark"><img src="assets/alevel-logo-red.png" alt="에이레벨학원" width="46" height="46"></span>
+      <span class="brand-mark"><img src="assets/icon-192.png" alt="A-LEVEL ECHO" width="46" height="46"></span>
       <div class="brand-t">
         <h1>A-LEVEL <span>ECHO</span></h1>
         <p>에이레벨학원 워드마스터 음독</p>
@@ -255,7 +265,7 @@
   <!-- ══════════════ ③ 완료 ══════════════ -->
   <section id="screen-done" class="screen" aria-labelledby="doneHead" hidden>
     <div class="done-hero">
-      <span class="brand-mark sm done-brand"><img src="assets/alevel-logo-red.png" alt="에이레벨학원" width="36" height="36"></span>
+      <span class="brand-mark sm done-brand"><img src="assets/icon-192.png" alt="A-LEVEL ECHO" width="36" height="36"></span>
       <div class="done-crest" aria-hidden="true">
         <svg viewBox="0 0 48 48" width="32" height="32"><path d="m11 25 9 9 17-19" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>
       </div>
@@ -308,7 +318,7 @@
   <section id="screen-call" class="screen call-screen" aria-labelledby="callHeading" hidden>
     <header class="call-top">
       <div class="call-brand">
-        <span class="brand-mark sm"><img src="assets/alevel-logo-red.png" alt="에이레벨학원" width="32" height="32"></span>
+        <span class="brand-mark sm"><img src="assets/icon-192.png" alt="A-LEVEL ECHO" width="32" height="32"></span>
         <div class="call-brand-t">
           <h2 id="callHeading">A-LEVEL ECHO 확인 콜</h2>
           <p class="call-sub" id="callSubLine">뜻을 듣고 영어로 말해요</p>
@@ -660,8 +670,8 @@
 
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/config.js?v=1.5.4"></script>
-<script src="js/engine.js?v=1.5.4"></script>
-<script src="js/app.js?v=1.5.4"></script>
+<script src="js/config.js?v=1.5.5"></script>
+<script src="js/engine.js?v=1.5.5"></script>
+<script src="js/app.js?v=1.5.5"></script>
 </body>
 </html>

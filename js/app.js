@@ -4390,9 +4390,73 @@
   };
 
   /* ============================================================
+     🎨 v1.5.5 첫 실행 스플래시 (레드 글래스 · 음파)
+     - 한 세션(sessionStorage)에 한 번만 — 이미 봤으면 즉시 숨김
+     - pointer-events: none → 사용자 조작을 절대 막지 않는다
+     - 약 0.85초 뒤 페이드아웃(0.42초) 후 hidden
+     - prefers-reduced-motion: reduce → 움직임 없이 짧게 보여주고 바로 숨김
+     ============================================================ */
+  var SPLASH = {
+    ssSeen: 'alevel-echo:splash-seen:v1',
+    fadeAt: 850,          // 정상: 페이드아웃 시작
+    hideAt: 1300,         // 정상: hidden 완료
+    reduceFadeAt: 350,    // 감소된 움직임: 짧게 보여주고
+    reduceHideAt: 420     //                    바로 숨김
+  };
+  var splash = { shown: false, timers: [] };
+
+  function splashOverlay() { return $('#splashOverlay'); }
+
+  function hideSplash(instant) {
+    var el = splashOverlay();
+    splash.timers.forEach(clearTimeout); splash.timers = [];
+    if (!el) return;
+    if (instant) {
+      el.hidden = true; el.classList.remove('out');
+    } else {
+      el.classList.add('out');
+      splash.timers.push(setTimeout(function () { el.hidden = true; }, 460));
+    }
+    splash.shown = false;
+  }
+
+  function initSplash() {
+    var el = splashOverlay();
+    if (!el) return;
+    var seen = false;
+    try { seen = sessionStorage.getItem(SPLASH.ssSeen) === '1'; } catch (e) { /* noop */ }
+    if (seen || document.documentElement.classList.contains('splash-skip') || el.hidden) {
+      hideSplash(true);
+      return;
+    }
+    try { sessionStorage.setItem(SPLASH.ssSeen, '1'); } catch (e) { /* noop */ }
+    var reduced = false;
+    try { reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); } catch (e) { /* noop */ }
+    splash.shown = true;
+    debug.events.push({ t: Date.now(), e: 'splash:shown', reduced: reduced });
+    splash.timers.push(setTimeout(function () {
+      var o = splashOverlay(); if (o) o.classList.add('out');
+    }, reduced ? SPLASH.reduceFadeAt : SPLASH.fadeAt));
+    splash.timers.push(setTimeout(function () {
+      var o = splashOverlay(); if (o) o.hidden = true;
+      splash.shown = false;
+      splash.timers = [];
+      debug.events.push({ t: Date.now(), e: 'splash:hidden' });
+    }, reduced ? SPLASH.reduceHideAt : SPLASH.hideAt));
+  }
+
+  window.__echo.splash = {
+    isShown: function () { return splash.shown; },
+    hide: function () { hideSplash(false); },
+    fadeAt: SPLASH.fadeAt,
+    hideAt: SPLASH.hideAt
+  };
+
+  /* ============================================================
      초기화
      ============================================================ */
   function boot() {
+    initSplash();
     loadSettings();
     state.teacherUnlocked = isTeacherUnlocked();
     debug.teacher.unlocked = state.teacherUnlocked;
