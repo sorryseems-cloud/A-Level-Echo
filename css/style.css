@@ -742,3 +742,60 @@ input[type="range"] { width: 130px; accent-color: var(--brand); min-height: 44px
 .call-fair-note { margin-top: 9px; text-align: center; font-size: 12px; color: var(--ink-3); font-weight: 600; }
 #stamps.review { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .hidden { display: none !important; }
+
+/* ---------- 📲 v1.5.4 : 앱으로 설치하기 배너 · 설치 안내(아이폰 2단계 · 인앱 브라우저) ---------- */
+.install-banner {
+  display: flex; align-items: center; gap: 6px;
+  margin: 0 0 12px; padding: 9px 9px 9px 11px; border-radius: var(--r);
+  background: linear-gradient(180deg, var(--brand-tint) 0%, var(--surface) 100%);
+  border: 1.5px solid color-mix(in srgb, var(--brand) 32%, var(--line));
+  box-shadow: var(--sh-1);
+}
+.ib-main {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 11px;
+  min-height: 48px; padding: 2px 0; text-align: left; border-radius: 12px;
+}
+.ib-ico {
+  flex: none; width: 42px; height: 42px; border-radius: 13px; display: grid; place-items: center;
+  background: var(--brand); color: #fff; font-size: 20px; line-height: 1;
+  box-shadow: 0 8px 16px -10px rgba(200, 16, 46, .75);
+}
+.ib-text { min-width: 0; flex: 1 1 auto; }
+.ib-text strong { display: block; font-size: 15px; font-weight: 800; color: var(--brand-ink); letter-spacing: -.01em; line-height: 1.25; }
+.ib-text span { display: block; margin-top: 2px; font-size: 12px; font-weight: 600; color: var(--ink-2); line-height: 1.35; }
+.ib-close {
+  flex: none; width: 40px; height: 40px; border-radius: 50%;
+  display: grid; place-items: center; font-size: 18px; line-height: 1; color: var(--ink-3);
+  background: var(--surface); border: 1px solid var(--line);
+}
+.ib-close:hover { color: var(--ink); border-color: var(--line-2); }
+
+.ig-lead { font-size: 14px; color: var(--ink-2); line-height: 1.55; font-weight: 600; }
+.ig-lead b { color: var(--ink); font-weight: 800; }
+.ig-lead.strong { margin-top: 6px; color: var(--brand-ink); font-weight: 800; font-size: 15px; }
+.ig-steps { margin: 14px 0 4px; display: flex; flex-direction: column; gap: 10px; }
+.ig-steps li {
+  display: flex; align-items: flex-start; gap: 10px; padding: 12px 12px;
+  background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r-sm);
+}
+.ig-no {
+  flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--brand); color: #fff; font-family: var(--mono); font-size: 13px; font-weight: 800;
+}
+.ig-ico {
+  flex: none; width: 34px; height: 34px; border-radius: 10px; display: inline-grid; place-items: center;
+  background: var(--brand-soft); color: var(--brand);
+  border: 1px solid color-mix(in srgb, var(--brand) 25%, transparent);
+}
+.ig-step-t { min-width: 0; flex: 1 1 auto; }
+.ig-step-t strong { display: block; font-size: 14.5px; font-weight: 800; color: var(--ink); line-height: 1.4; }
+.ig-step-t span { display: block; margin-top: 2px; font-size: 12px; color: var(--ink-3); font-weight: 600; line-height: 1.45; }
+.ig-note { margin-top: 12px; font-size: 12px; color: var(--ink-3); line-height: 1.5; }
+.ig-note b { color: var(--ink-2); font-weight: 800; }
+.ig-url-row { display: flex; gap: 8px; margin-top: 12px; align-items: stretch; }
+.ig-url {
+  flex: 1 1 auto; min-width: 0; padding: 10px 11px; border-radius: 11px; align-self: center;
+  background: var(--surface-3); border: 1px solid var(--line); color: var(--brand-ink);
+  font-size: 12px; word-break: break-all; line-height: 1.45;
+}
+.ig-url-row .mini-btn { flex: none; min-height: 46px; border-radius: 12px; }

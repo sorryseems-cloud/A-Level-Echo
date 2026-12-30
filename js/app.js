@@ -3810,7 +3810,7 @@
     var ov = $(overlaySel);
     if (ov.hidden) return;
     ov.hidden = true;
-    if ($('#teacherOverlay').hidden && $('#previewOverlay').hidden) document.body.style.overflow = '';
+    if ($('#teacherOverlay').hidden && $('#previewOverlay').hidden && $('#installGuideOverlay').hidden) document.body.style.overflow = '';
     if (lastFocus && lastFocus.focus) { try { lastFocus.focus(); } catch (e) { /* noop */ } }
   }
 
@@ -3909,6 +3909,16 @@
     $('#btnTeacher').addEventListener('click', function () { openTeacher(); });
     $('#btnCloseTeacher').addEventListener('click', function () { closeOverlay('#teacherOverlay'); });
     $('#btnClosePreview').addEventListener('click', function () { closeOverlay('#previewOverlay'); });
+
+    // 📲 v1.5.4 앱으로 설치하기 — 배너 버튼 · 닫기(이번 세션 숨김) · 설치 안내 모달 · 주소 복사
+    $('#btnInstall').addEventListener('click', onInstallClick);
+    $('#btnInstallClose').addEventListener('click', function () {
+      ssSet(INSTALL.ssDismissed, true);
+      hideInstallBanner();
+      debug.events.push({ t: Date.now(), e: 'install:dismissed' });
+    });
+    $('#btnCloseInstallGuide').addEventListener('click', function () { closeOverlay('#installGuideOverlay'); });
+    $('#btnCopyInstallUrl').addEventListener('click', function () { copyText(location.href, this, '복사됨'); });
 
     // 🔐 교사용 PIN 잠금 해제 / 잠금 (수동 테스트 모드)
     $('#btnTeacherUnlock').addEventListener('click', tryUnlockTeacher);
@@ -4084,7 +4094,7 @@
     $('#btnClearRecords').addEventListener('click', clearRecords);
 
     // 오버레이 바깥 클릭 · ESC
-    ['#teacherOverlay', '#previewOverlay'].forEach(function (sel) {
+    ['#teacherOverlay', '#previewOverlay', '#installGuideOverlay'].forEach(function (sel) {
       $(sel).addEventListener('click', function (e) {
         if (e.target === this) closeOverlay(sel);
       });
@@ -4093,6 +4103,7 @@
       if (e.key !== 'Escape') return;
       if (!$('#previewOverlay').hidden) closeOverlay('#previewOverlay');
       else if (!$('#teacherOverlay').hidden) closeOverlay('#teacherOverlay');
+      else if (!$('#installGuideOverlay').hidden) closeOverlay('#installGuideOverlay');
     });
 
     // ③ 확인 콜 진행 중 다른 앱/탭으로 이탈 → 횟수 기록
@@ -4181,6 +4192,204 @@
   }
 
   /* ============================================================
+     📲 v1.5.4 앱으로 설치하기 (PWA)
+     - 설치된 앱(standalone)으로 열면 배너를 절대 띄우지 않는다.
+     - 안드로이드 크롬 · 데스크톱 크롬/엣지: beforeinstallprompt 가 오면 배너 표시 → 누르면 설치 창
+     - 아이폰 · 아이패드 Safari: 배너 표시 → 누르면 [공유] → [홈 화면에 추가] 2단계 안내
+     - 카톡 · 인스타 · 네이버 등 인앱 브라우저: Chrome/Safari 로 열라는 안내 + 주소 복사
+     ============================================================ */
+  var INSTALL = {
+    ssDismissed: 'alevel-echo:install-dismissed:v1',   // 이번 세션(탭)에서 닫기
+    ssInstalled: 'alevel-echo:install-done:v1'          // 이번 세션에서 설치 완료(appinstalled)
+  };
+  var install = {
+    ready: false,
+    platform: 'unknown',   // standalone | ios | ios-other | inapp | android | desktop
+    deferred: null,        // BeforeInstallPromptEvent (설치 창은 한 번만 쓸 수 있다)
+    shown: false,
+    installed: false
+  };
+
+  /** 설치된 앱(독립 화면)으로 실행 중인가 — 하나라도 참이면 배너·설치 버튼은 영원히 숨김 */
+  function isStandaloneMode() {
+    try {
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return true;
+      if (window.matchMedia && window.matchMedia('(display-mode: fullscreen)').matches) return true;
+    } catch (e) { /* noop */ }
+    if (window.navigator.standalone === true) return true;                       // iOS Safari 홈 화면 앱
+    if (document.referrer && String(document.referrer).indexOf('android-app://') === 0) return true;
+    return false;
+  }
+
+  /** 기기·브라우저 종류 — 배너 문구와 버튼 동작을 고른다 */
+  function detectInstallPlatform() {
+    var ua = String(navigator.userAgent || '');
+    var isIOS = /iPad|iPhone|iPod/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1 && /Safari/i.test(ua));
+    // 카톡 · 인스타 · 네이버 · 페이스북 · 라인 · 밴드 · 틱톡 · X · 스레드 · 안드로이드 웹뷰(wv)
+    var inApp = /KAKAOTALK|Instagram|NAVER\(inapp|NAVER inapp|FBAN|FBAV|Line\/|Band\/|Snapchat|TikTok|Twitter|Threads|DaumApps|Everytime|;\s*wv\)/i.test(ua);
+    if (inApp) return 'inapp';
+    if (isIOS) {
+      // 아이폰의 Safari 가 아닌 다른 브라우저(크롬·파이어폭스·엣지 등)는 홈 화면 추가 메뉴가 달라 Safari 를 안내
+      if (/CriOS|FxiOS|EdgiOS|OPiOS|Whale|DuckDuckGo/i.test(ua)) return 'ios-other';
+      return 'ios';
+    }
+    if (/Android/i.test(ua)) return 'android';
+    return 'desktop';
+  }
+
+  function installBlockedThisSession() {
+    return ssGet(INSTALL.ssDismissed, false) === true || ssGet(INSTALL.ssInstalled, false) === true;
+  }
+
+  function showInstallBanner() {
+    if (isStandaloneMode() || install.installed || installBlockedThisSession()) { hideInstallBanner(); return; }
+    var el = $('#installBanner');
+    if (!el) return;
+    el.hidden = false;
+    install.shown = true;
+    debug.events.push({ t: Date.now(), e: 'install:banner-shown', platform: install.platform });
+  }
+
+  function hideInstallBanner() {
+    var el = $('#installBanner');
+    if (el) el.hidden = true;
+    install.shown = false;
+  }
+
+  function openInstallGuide() {
+    var iosGuide = $('#installIosGuide'), inAppGuide = $('#installInAppGuide');
+    var title = $('#installGuideTitle');
+    if (install.platform === 'ios') {
+      if (iosGuide) iosGuide.hidden = false;
+      if (inAppGuide) inAppGuide.hidden = true;
+      if (title) title.textContent = '아이폰·아이패드 앱으로 설치하기';
+    } else {
+      if (iosGuide) iosGuide.hidden = true;
+      if (inAppGuide) inAppGuide.hidden = false;
+      if (title) title.textContent = '이 앱 안에서는 설치할 수 없어요';
+      var lead = $('#installInAppLead');
+      var browsers = $('#installInAppBrowsers');
+      if (install.platform === 'ios-other') {
+        if (lead) lead.textContent = '지금 브라우저에서는 홈 화면에 추가가 안 돼요. Safari로 열어 주세요.';
+        if (browsers) browsers.hidden = true;
+      } else {
+        if (lead) lead.textContent = '카톡·인스타 같은 앱 안에서는 마이크와 설치가 막혀 있어요.';
+        if (browsers) browsers.hidden = false;
+      }
+      var urlEl = $('#installGuideUrl');
+      if (urlEl) urlEl.textContent = location.href;
+    }
+    openOverlay('#installGuideOverlay', '#btnCloseInstallGuide');
+    debug.events.push({ t: Date.now(), e: 'install:guide-open', platform: install.platform });
+  }
+
+  function onInstallClick() {
+    if (isStandaloneMode()) { hideInstallBanner(); return; }
+    if (install.platform === 'ios' || install.platform === 'inapp' || install.platform === 'ios-other') {
+      openInstallGuide();
+      return;
+    }
+    if (install.deferred && typeof install.deferred.prompt === 'function') {
+      var ev = install.deferred;
+      install.deferred = null;                       // 프롬프트는 한 번만 쓸 수 있다
+      try { ev.prompt(); } catch (err) { showToast('설치 창을 열지 못했어요'); return; }
+      debug.events.push({ t: Date.now(), e: 'install:prompt' });
+      var choice = ev.userChoice;
+      if (choice && typeof choice.then === 'function') {
+        choice.then(function (res) {
+          var outcome = (res && res.outcome) ? res.outcome : '';
+          debug.events.push({ t: Date.now(), e: 'install:choice', outcome: outcome });
+          if (outcome === 'accepted') {
+            install.installed = true;
+            ssSet(INSTALL.ssInstalled, true);
+            hideInstallBanner();
+          }
+        }, function () { /* noop */ });
+      }
+      return;
+    }
+    showToast('브라우저 메뉴의 ‘앱 설치’ 또는 ‘홈 화면에 추가’를 이용해 주세요');
+  }
+
+  /* beforeinstallprompt 는 페이지 로드 직후 아주 일찍 올 수도 있어 스크립트 실행 즉시 잡는다 */
+  function onBeforeInstallPrompt(e) {
+    if (e && typeof e.preventDefault === 'function') e.preventDefault();   // 브라우저 기본 미니 안내줄 대신 우리 배너로
+    if (!install.ready) initInstall();
+    if (isStandaloneMode()) { install.platform = 'standalone'; hideInstallBanner(); return; }
+    if (install.platform === 'standalone' || install.platform === 'ios' || install.platform === 'ios-other' || install.platform === 'inapp') {
+      return;   // 아이폰·인앱 브라우저는 자체 안내를 쓴다
+    }
+    install.deferred = e;
+    debug.events.push({ t: Date.now(), e: 'install:prompt-available', platform: install.platform });
+    showInstallBanner();
+  }
+
+  function onAppInstalled() {
+    install.installed = true;
+    install.deferred = null;
+    ssSet(INSTALL.ssInstalled, true);
+    hideInstallBanner();
+    if ($('#installGuideOverlay') && !$('#installGuideOverlay').hidden) closeOverlay('#installGuideOverlay');
+    debug.events.push({ t: Date.now(), e: 'install:appinstalled' });
+  }
+
+  function initInstall() {
+    if (install.ready) return;
+    install.ready = true;
+
+    // 1) 설치된 앱(standalone)으로 실행 중 → 배너는 절대 표시하지 않는다 · SW 등록만
+    if (isStandaloneMode()) {
+      install.platform = 'standalone';
+      hideInstallBanner();
+      try {
+        var mq = window.matchMedia ? window.matchMedia('(display-mode: standalone)') : null;
+        if (mq && mq.addEventListener) mq.addEventListener('change', function (ev) {
+          if (ev && ev.matches) { install.platform = 'standalone'; hideInstallBanner(); }
+        });
+      } catch (e) { /* noop */ }
+      registerEchoServiceWorker();
+      return;
+    }
+
+    install.platform = detectInstallPlatform();
+    var desc = $('#installBannerDesc');
+    if (install.platform === 'ios') {
+      if (desc) desc.textContent = 'Safari [공유] → [홈 화면에 추가]로 설치해요';
+      showInstallBanner();
+    } else if (install.platform === 'inapp' || install.platform === 'ios-other') {
+      if (desc) desc.textContent = 'Chrome(안드로이드) / Safari(아이폰)로 열어 주세요';
+      showInstallBanner();
+    } else {
+      // 안드로이드 · 데스크톱: beforeinstallprompt 가 와야만 배너 표시 (안 오면 숨김 유지)
+      if (desc) desc.textContent = '홈 화면에 추가하면 다음부터 앱처럼 열려요';
+      hideInstallBanner();
+    }
+    registerEchoServiceWorker();
+  }
+
+  /** v1.5.4: 최소 통과형 Service Worker(sw.js) 등록 — PWA 설치 자격용 · 캐시 없음 */
+  function registerEchoServiceWorker() {
+    if (!('serviceWorker' in navigator)) return;
+    if (location.protocol !== 'https:' && location.protocol !== 'http:') return;
+    try {
+      navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function (reg) {
+        debug.events.push({ t: Date.now(), e: 'sw:registered', scope: reg && reg.scope ? reg.scope : '' });
+      }).catch(function (err) {
+        debug.events.push({ t: Date.now(), e: 'sw:failed', message: String((err && err.message) || err) });
+      });
+    } catch (e) { /* noop */ }
+  }
+
+  window.__echo.install = {
+    state: install,
+    platform: function () { return install.platform; },
+    isStandalone: isStandaloneMode,
+    show: showInstallBanner,
+    hide: hideInstallBanner
+  };
+
+  /* ============================================================
      초기화
      ============================================================ */
   function boot() {
@@ -4189,6 +4398,7 @@
     debug.teacher.unlocked = state.teacherUnlocked;
     restoreStudentSession();
     bindEvents();
+    initInstall();
     syncOptionUI();
     updateTeacherLockUI();
     syncCodeField();
@@ -4258,6 +4468,10 @@
       showToast('단어 데이터를 불러오지 못했어요', 3600);
     });
   }
+
+  // 📲 v1.5.4: 설치 프롬프트는 로드 직후 아주 일찍 올 수 있어 스크립트 실행 즉시 잡는다
+  window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
+  window.addEventListener('appinstalled', onAppInstalled);
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();

@@ -33,7 +33,13 @@ window.ECHO_CONFIG = {
   SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
-  APP_VERSION: "1.5.3",
+  APP_VERSION: "1.5.4",
+
+  // v1.5.4: '앱으로 설치하기' 버튼(PWA) — sw.js(최소 통과형 Service Worker · 캐시 없음) 등록으로
+  //         안드로이드 Chrome 설치 프롬프트(beforeinstallprompt)를 띄우고, 설치된 앱(standalone)으로
+  //         열면 배너가 자동으로 사라진다. 아이폰은 [공유] → [홈 화면에 추가] 2단계 안내,
+  //         카톡·인스타 등 인앱 브라우저는 Chrome/Safari로 열라는 안내 + 주소 복사.
+  //         (설치 UI 로직은 js/app.js·index.html·css/style.css, 스위치는 아래 RANDOM_DAY_TEST_MODE 그대로)
 
   // v1.5.3: 안드로이드 크롬 누적 정제("apple" → "apple apple" → "apple apple apple")에서 같은 단어를
   //         세 번 읽었는데 다섯 번으로 세지도록 같은 인덱스 확장·새 인덱스 연속 누적을 한 번씩만 센다.

@@ -16,7 +16,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="assets/echo-logo.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<link rel="stylesheet" href="css/style.css?v=1.5.3">
+<link rel="stylesheet" href="css/style.css?v=1.5.4">
 </head>
 <body class="in-setup">
 <a class="skip" href="#main">본문으로 건너뛰기</a>
@@ -41,6 +41,18 @@
     <div class="hero">
       <p class="kicker">WORDMASTER · 5 REPS</p>
       <h2 id="setupHead">오늘 읽을 단어</h2>
+    </div>
+
+    <!-- 📲 v1.5.4: 앱으로 설치하기 배너 — 설치된 앱(standalone) 실행 중에는 완전 숨김 -->
+    <div class="install-banner" id="installBanner" hidden>
+      <button type="button" class="ib-main" id="btnInstall">
+        <span class="ib-ico" aria-hidden="true">📲</span>
+        <span class="ib-text">
+          <strong>앱으로 설치하기</strong>
+          <span id="installBannerDesc">홈 화면에 추가하면 다음부터 앱처럼 열려요</span>
+        </span>
+      </button>
+      <button type="button" class="ib-close" id="btnInstallClose" aria-label="이번에는 설치 안내 닫기">×</button>
     </div>
 
     <div class="autofill-badge" id="autofillBadge" hidden>
@@ -597,10 +609,59 @@
   </section>
 </div>
 
+<!-- ══════════════ 📲 앱 설치 안내 (아이폰 2단계 · 인앱 브라우저) ══════════════ -->
+<div class="overlay" id="installGuideOverlay" hidden>
+  <section class="sheet sheet-sm" id="installGuideSheet" role="dialog" aria-modal="true" aria-labelledby="installGuideTitle">
+    <div class="sheet-grip" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <h2 id="installGuideTitle">앱으로 설치하기</h2>
+      <button type="button" class="close-btn" id="btnCloseInstallGuide" aria-label="닫기">✕</button>
+    </div>
+    <div class="sheet-body">
+
+      <!-- 아이폰 · 아이패드 Safari: 2단계 안내 -->
+      <div class="ig-block" id="installIosGuide" hidden>
+        <p class="ig-lead">Safari <b>아래쪽 [공유]</b> 버튼을 누르고 <b>[홈 화면에 추가]</b>를 선택하면 돼요.</p>
+        <ol class="ig-steps">
+          <li>
+            <span class="ig-no">1</span>
+            <span class="ig-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 15V4m0 0L8 8m4-4 4 4M6 12.5v5.5A1.5 1.5 0 0 0 7.5 19.5h9a1.5 1.5 0 0 0 1.5-1.5v-5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+            <div class="ig-step-t">
+              <strong>하단의 [공유] 버튼을 누르세요</strong>
+              <span>Safari 주소창 아래 가운데, 네모 위로 화살표(⬆) 아이콘</span>
+            </div>
+          </li>
+          <li>
+            <span class="ig-no">2</span>
+            <span class="ig-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><rect x="4" y="4" width="16" height="16" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v8M8 12h8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></span>
+            <div class="ig-step-t">
+              <strong>메뉴에서 [홈 화면에 추가] → [추가]</strong>
+              <span>목록을 내려 보면 ‘홈 화면에 추가’가 있어요</span>
+            </div>
+          </li>
+        </ol>
+        <p class="ig-note">홈 화면에 생긴 <b>ECHO</b> 아이콘으로 열면, 다음부터는 ‘앱으로 설치하기’ 버튼이 없어져요.</p>
+      </div>
+
+      <!-- 카톡 · 인스타 · 네이버 등 인앱 브라우저 -->
+      <div class="ig-block" id="installInAppGuide" hidden>
+        <p class="ig-lead" id="installInAppLead">카톡·인스타 같은 앱 안에서는 마이크와 설치가 막혀 있어요.</p>
+        <p class="ig-lead strong" id="installInAppBrowsers">Chrome(안드로이드) / Safari(아이폰)로 열어 주세요.</p>
+        <div class="ig-url-row">
+          <code class="ig-url" id="installGuideUrl">https://…</code>
+          <button type="button" class="mini-btn" id="btnCopyInstallUrl"><span>주소 복사</span></button>
+        </div>
+        <p class="ig-note">주소를 복사해 Chrome 또는 Safari 주소창에 붙여 넣으면 열려요.</p>
+      </div>
+
+    </div>
+  </section>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
-<script src="js/config.js?v=1.5.3"></script>
-<script src="js/engine.js?v=1.5.3"></script>
-<script src="js/app.js?v=1.5.3"></script>
+<script src="js/config.js?v=1.5.4"></script>
+<script src="js/engine.js?v=1.5.4"></script>
+<script src="js/app.js?v=1.5.4"></script>
 </body>
 </html>
