@@ -242,6 +242,21 @@
   var SPLIT_MAX_TOKENS = 4;     // dis·c·o·ver 처럼 잘게 쪼개진 경우까지
   var SPLIT_LEN_SLACK = 3;      // 뭉친 철자 길이 허용 오차(th↔d, ph↔f, x→ks …)
 
+  /** v1.5.3: 분할 경계에서 같은 글자가 겹쳐 늘어난 철자만 줄이면 target 과 같아지는지
+      ill legal → joined "illlegal" → "illegal" ✓ (겹친 l 3개 → 2개) · apple ← aple ✗ (겹침이 적으면 늘려야 하므로 불일치) */
+  function collapseExtraRuns(joined, target) {
+    if (!joined || !target || joined.length <= target.length) return false;
+    var i = 0, j = 0, n = joined.length, m = target.length;
+    while (i < n && j < m) {
+      if (joined.charAt(i) !== target.charAt(j)) return false;
+      var ri = i; while (ri < n && joined.charAt(ri) === joined.charAt(i)) ri++;
+      var rj = j; while (rj < m && target.charAt(rj) === target.charAt(j)) rj++;
+      if (ri - i < rj - j) return false;
+      i = ri; j = rj;
+    }
+    return i === n && j === m;
+  }
+
   /** 들린 토큰 start 위치에서 시작해 목표 단어와 '정확히' 음운 동치인 토큰 뭉치 길이(2~4). 없으면 0
       targetToken·heardTokens 는 basic 동음이의 매핑 전의 '원 철자' 토큰을 넘긴다
       (매핑이 철자를 바꿔 공백 제거 비교가 틀어지는 것 방지 — 예: air plane 의 plane→plain) */
@@ -263,6 +278,11 @@
       if (STRICT_PAIRS[targetToken + '|' + joined] || STRICT_PAIRS[joined + '|' + targetToken]) continue;
       if (lex && lex[joined]) continue;
       if (sortedLetters(targetToken) === sortedLetters(joined)) continue;
+      // v1.5.3: 분할 경계에서 같은 자음이 겹쳐 늘어난 누적 철자 (ill legal · I'll legal → illlegal = illegal)
+      if (collapseExtraRuns(joined, targetToken)) {
+        if (lex && lexiconHasOtherPhoneWord(lex, phoneticSeq(targetToken), targetToken)) continue;
+        return j - start + 1;
+      }
       var pj = phoneticSeq(joined);
       if (pj.length !== pt.length) continue;
       var same = true;
@@ -490,6 +510,27 @@
    */
   var DUP_FINAL_MS = 450;   // 같은 세그먼트의 final이 이 간격 안에 다시 오면 '재배달'로 보고 무시
 
+  /** v1.5.3: curText 가 prevText 의 '엄격한 토큰 접두 확장'이면 prevText 의 토큰 수, 아니면 0.
+      안드로이드 크롬의 누적 정제("apple" → "apple apple" → "apple apple apple") 판별용.
+      같은 텍스트(등호)는 확장이 아니다 — 데스크톱·iOS 의 정상 반복(apple, apple, apple)을 접지 않는다. */
+  function strictPrefixTokens(prevText, curText) {
+    var pt = tokenize(prevText, false);
+    var ct = tokenize(curText, false);
+    if (!pt.length || ct.length <= pt.length) return 0;
+    for (var i = 0; i < pt.length; i++) if (pt[i] !== ct[i]) return 0;
+    return pt.length;
+  }
+
+  /** v1.5.3: 두 텍스트가 같은 발화의 점진 확정으로 이어지는 관계인지 (한쪽이 다른 쪽의 접두 — 어형·근사 포함)
+      단어 전환 뒤 같은 인덱스에 '전혀 다른' 새 발화가 들어온 경우를 가려낸다. */
+  function relatedPrefix(prevText, curText, basic, lex) {
+    var pt = tokenize(prevText, false), ct = tokenize(curText, false);
+    if (!pt.length || !ct.length) return false;
+    var n = Math.min(pt.length, ct.length);
+    for (var i = 0; i < n; i++) if (!tokenEquals(pt[i], ct[i], basic, lex)) return false;
+    return true;
+  }
+
   function createWordCounter() {
     var segs = {};
     var targetTokens = [];
@@ -500,11 +541,12 @@
     var lexicon = null;     // 교재 단어 맵(buildLexicon) — 근사 매칭에서 '다른 단어' 차단
 
     function newSeg() {
-      return { cuts: {}, toks: {}, consumed: 0, missDone: false, finalSeen: false, finalText: '', finalAt: 0, carry: false };
+      return { cuts: {}, toks: {}, consumed: 0, missDone: false, finalSeen: false, finalText: '', finalAt: 0, carry: false, lastText: '', lastAt: 0 };
     }
     function resetSeg(st) {
       st.cuts = {}; st.toks = {}; st.consumed = 0; st.missDone = false;
       st.finalSeen = false; st.finalText = ''; st.finalAt = 0; st.carry = false;
+      st.lastText = ''; st.lastAt = 0;
     }
     function getSeg(i) { return segs[i] || (segs[i] = newSeg()); }
     function cleanAlts(alts) {
@@ -563,26 +605,62 @@
       alts = cleanAlts(alts);
       var tnow = typeof now === 'number' ? now : 0;
       var st = getSeg(index);
+      var prevLastText = st.lastText;                      // 이번 발화를 덮어쓰기 전의 직전 텍스트
+      st.lastAt = tnow;                                  // 같은 onresult 이벤트는 모든 세그먼트가 같은 now 로 들어온다
+      if (alts.length) st.lastText = alts[0];
       // 같은 세그먼트의 확정 결과가 다시 배달돼도 중복 카운트·중복 오발음 없음.
       // 단, Android Chrome continuous 모드는 '같은 인덱스(i)를 여러 발화에 재사용'한다:
       //  - 세그먼트가 마지막(또는 segCount 미지정)이고,
       //  - 직전 final과 간격이 DUP_FINAL_MS보다 크거나 텍스트가 다르면
       //  → 재배달이 아니라 '같은 인덱스의 새 발화'로 보고 새로 센다. (정확히 3회에서 멈추던 버그)
+      // v1.5.3: 다만 새 final이 직전 final의 '엄격한 토큰 접두 확장'이면(같은 인덱스 누적 정제)
+      //  새 발화가 아니라 같은 발화의 확장이므로 resetSeg·중복 처리 없이 기존 consumed 로 늘어난 몫만 센다.
       if (isFinal && st.finalSeen) {
-        var gap = tnow - (st.finalAt || 0);
-        var isLast = (typeof segCount !== 'number') || (index >= segCount - 1);
-        var rapid = gap >= 0 && gap <= DUP_FINAL_MS;
-        var sameText = st.finalText ? (normKey(alts[0] || '') === normKey(st.finalText)) : (alts.length === 0);
-        if (!(isLast && (!rapid || !sameText))) {
-          return { added: 0, miss: false, matchedText: null, duplicate: true, consumed: st.consumed };
+        var extSame = (st.finalText && alts.length) ? strictPrefixTokens(st.finalText, alts[0]) : 0;
+        if (!extSame) {
+          var gap = tnow - (st.finalAt || 0);
+          var isLast = (typeof segCount !== 'number') || (index >= segCount - 1);
+          var rapid = gap >= 0 && gap <= DUP_FINAL_MS;
+          var sameText = st.finalText ? (normKey(alts[0] || '') === normKey(st.finalText)) : (alts.length === 0);
+          if (!(isLast && (!rapid || !sameText))) {
+            return { added: 0, miss: false, matchedText: null, duplicate: true, consumed: st.consumed };
+          }
+          resetSeg(st);   // 같은 인덱스를 재사용한 새 발화
+          st.lastAt = tnow;
+          if (alts.length) st.lastText = alts[0];
         }
-        resetSeg(st);   // 같은 인덱스를 재사용한 새 발화
       }
       // 확정된 뒤 같은 인덱스에 다시 중간 결과가 오면(일부 브라우저의 인덱스 재사용) 새 발화로 본다
-      if (!isFinal && st.finalSeen) resetSeg(st);
+      // v1.5.3: 그 interim 이 직전 final 의 '더 긴 접두 확장'이면 같은 발화의 누적 정제 → 이어서 센다.
+      if (!isFinal && st.finalSeen) {
+        var extInterim = (st.finalText && alts.length) ? strictPrefixTokens(st.finalText, alts[0]) : 0;
+        if (!extInterim) {
+          resetSeg(st);
+          st.lastAt = tnow;
+          if (alts.length) st.lastText = alts[0];
+        }
+      }
       if (!alts.length) {
         if (isFinal) { st.finalSeen = true; st.finalAt = tnow; st.finalText = ''; st.missDone = true; st.toks = {}; }
         return { added: 0, miss: false, matchedText: null, consumed: st.consumed };
+      }
+      // v1.5.3: 단어 전환(completeWord) 뒤 같은 인덱스에 '전혀 다른' 새 발화가 오면 이전 단어의 컷이
+      //  새 발화를 통째로 삼킨다(전환 680ms 중 다음 단어 첫 발화가 잘리던 엣지) → 컷을 버리고 새 발화로 센다.
+      if (st.carry && prevLastText && !relatedPrefix(prevLastText, alts[0], basic, lexicon)) {
+        resetSeg(st);
+        st.lastAt = tnow;
+        st.lastText = alts[0];
+      }
+      // v1.5.3: 새 인덱스(i)가 직전 항목(i-1) 텍스트의 '엄격한 접두 확장'이면
+      //  (같은 이벤트에 함께 배달된 안드로이드 크롬 누적 정제) 앞부분은 이미 셈 → 접두에서 나온 매칭 수(base)를
+      //  빼고 덧붙은 토큰 몫만 센다. 같은 텍스트(등호)나 별개 발화(데스크톱 표준)는 접지 않는다.
+      var contLen = 0, contPrev = null;
+      if (index > 0) {
+        var pst = segs[index - 1];
+        if (pst && pst.lastAt === tnow && pst.lastText) {
+          contLen = strictPrefixTokens(pst.lastText, alts[0]);
+          if (contLen > 0) contPrev = pst;
+        }
       }
       var maxCount = 0, bestText = null, bestCost = 1e9, effAny = [], effAnyRaw = [];
       for (var k = 0; k < alts.length; k++) {
@@ -595,9 +673,17 @@
         var effRaw = toksRaw.slice(cut);
         if (eff.length > effAny.length) { effAny = eff; effAnyRaw = effRaw; }
         var sc = scanMatches(targetTokens, eff, basic, lexicon, targetRawTokens, effRaw);
+        var scCount = sc.count;
+        if (contLen > 0 && cut === 0 && toks.length > contLen) {
+          // 분할 매칭이 접두 경계를 걸칠 수 있으므로(ill legal) 잘라내지 않고 접두 몫만 빼서 센다.
+          // 다만 직전 세그먼트에서 컷(cuts)보다 앞이라 실제로 세지 않은 몫(TTS 흡수·단어 전환 잔여)은 빼지 않는다.
+          var pcut = Math.min(contLen, (contPrev && contPrev.cuts && contPrev.cuts[k]) || 0);
+          var pre = scanMatches(targetTokens, toks.slice(pcut, contLen), basic, lexicon, targetRawTokens, toksRaw.slice(pcut, contLen));
+          scCount = Math.max(0, sc.count - pre.count);
+        }
         // 같은 횟수면 근사 비용이 더 작은 후보(정확히 일치하는 후보)를 고른다 — top alt가 욕/오타여도 정확 후보를 표시
-        if (sc.count > maxCount || (sc.count === maxCount && sc.count > 0 && sc.cost < bestCost)) {
-          maxCount = sc.count; bestCost = sc.cost; bestText = alts[k];
+        if (scCount > maxCount || (scCount === maxCount && scCount > 0 && sc.cost < bestCost)) {
+          maxCount = scCount; bestCost = sc.cost; bestText = alts[k];
         }
       }
       var added = Math.max(0, maxCount - st.consumed);
@@ -623,6 +709,8 @@
       var st = getSeg(index);
       if (isFinal && st.finalSeen) return;
       if (!isFinal && st.finalSeen) resetSeg(st);
+      st.lastAt = tnow;
+      if (alts.length) st.lastText = alts[0];
       for (var k = 0; k < alts.length; k++) {
         var len = tokenize(alts[k], basic).length;
         st.toks[k] = len;

@@ -33,7 +33,11 @@ window.ECHO_CONFIG = {
   SHEETS_WEBHOOK_URL: "https://script.google.com/macros/s/AKfycbyQoAv4c4pYu4JTB99HbeJ6XvjfAxoaWD1umRWH7V97v0O6DZMlaUYmuSAXvtceFu5H/exec",
 
   // 화면·기록에 표시되는 버전
-  APP_VERSION: "1.5.2",
+  APP_VERSION: "1.5.3",
+
+  // v1.5.3: 안드로이드 크롬 누적 정제("apple" → "apple apple" → "apple apple apple")에서 같은 단어를
+  //         세 번 읽었는데 다섯 번으로 세지도록 같은 인덱스 확장·새 인덱스 연속 누적을 한 번씩만 센다.
+  //         (engine.js createWordCounter · splitSpanMatch — ill legal/I'll legal 같은 분할 인식도 통과)
 
   // v1.5.1 🎲 랜덤 DAY 테스트 모드 (테스트 기간 전용 스위치)
   //   • true : 로그인(auth)·새로고침·'다시 하기' 때마다 배정 단어장에서 무작위 DAY 1개를 뽑아
